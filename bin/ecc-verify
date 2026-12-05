@@ -1,0 +1,349 @@
+#!/usr/bin/env bash
+# ecc-verify [quick|full|pre-pr] : the project's quality gate for the current change, with a fixed
+# report, recorded in the ledger (<git dir>/ecc/) that the Stop gate and the status line read.
+#   quick   while iterating: go build, go vet and short tests of the changed Go packages; web
+#           typecheck and tests, for the halves that differ from HEAD. Never counts as verified.
+#   full    (default) before saying "done": every half of the repository, whatever changed (code
+#           committed during the work counts too): each target of `make check` in order, stopping
+#           at the first failure (`make check` as one step when it has its own recipe); in web/,
+#           the API client drift check and `check` (or typecheck, lint, test); hygiene.
+#   pre-pr  `make ci` (shuffled tests with PostgreSQL, the breaking-change gate); web/ as in full,
+#           plus build; hygiene.
+# Results: PASS (exit 0); FAIL (exit 1: a check failed, or nothing ran for a half that exists);
+# PARTIAL (exit 3): the Go tests ran without TEST_DATABASE_URL although database code changed since
+# the last full pass (SQL, migrations, adapters, workers, wiring, or a package whose tests use pgtest
+# or testing.Short), or the working tree changed during the run.
+# Only a PASS of full or pre-pr marks the tree verified; a later failure on the same code takes it
+# back. Exit 2: usage, or nothing to verify (no Makefile with `check`, go.mod or web/package.json).
+# Long runs: call it with a long Bash timeout (make check runs the race tests) or in the background.
+set -uo pipefail
+
+usage() { sed -n '2,17s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+mode=${1:-full}
+case "$mode" in
+quick | full | pre-pr) ;;
+-h | --help) usage; exit 0 ;;
+*) usage >&2; exit 2 ;;
+esac
+
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+plugin=$(cd -- "$(dirname -- "$self")/.." && pwd)
+HOOK_INPUT='{}'
+# shellcheck source=../hooks/scripts/lib.sh
+. "$plugin/hooks/scripts/lib.sh" || { echo "ecc-verify: can't load $plugin/hooks/scripts/lib.sh" >&2; exit 2; }
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "ecc-verify: not inside a git repository" >&2; exit 2; }
+sd=$(ecc_state_dir "$root") || { echo "ecc-verify: can't create the state directory in .git" >&2; exit 2; }
+mkdir -p -- "$sd/logs"
+started=$(date +%s)
+log="$sd/logs/$started-$mode.log"
+: >"$log"
+if ! before=$(ecc_tree "$root"); then
+	echo "ecc-verify: can't hash the working tree; git says:" >&2
+	git -C "$root" add -A --dry-run -- . 2>&1 | grep -iE 'error|fatal' | head -n 5 >&2
+	exit 2
+fi
+head=$(git -C "$root" rev-parse -q --verify HEAD 2>/dev/null || echo none)
+
+# --- the layout -----------------------------------------------------------------------------------
+backend="" web="" mkdir=""
+[[ -f "$root/backend/go.mod" ]] && backend="$root/backend"
+[[ -z "$backend" && -f "$root/go.mod" ]] && backend=$root
+[[ -f "$root/web/package.json" ]] && web="$root/web"
+# make's database (-p) lists each target with its prerequisites and recipe; -q makes it exit
+# non-zero, so read it whole before matching (pipefail).
+makedb() { make -C "$1" -pRrq : 2>/dev/null || true; }
+target_block() { makedb "$1" | sed -n "/^$2:/,/^\$/p"; }
+has_target() { [[ -n "$(target_block "$1" "$2")" ]]; }
+if [[ -f "$root/Makefile" ]] && has_target "$root" check; then
+	mkdir=$root
+elif [[ -n "$backend" && -f "$backend/Makefile" ]] && has_target "$backend" check; then
+	mkdir=$backend
+fi
+if [[ -z "$mkdir$backend$web" ]]; then
+	echo "ecc-verify: nothing to verify in $root: no Makefile with a check target, no go.mod or backend/go.mod, no web/package.json" >&2
+	exit 2
+fi
+
+# --- what changed --------------------------------------------------------------------------------
+# quick runs only the halves that differ from HEAD; full and pre-pr run every half.
+since_head=$(
+	{
+		git -C "$root" -c core.quotePath=false diff --name-only HEAD 2>/dev/null || git -C "$root" -c core.quotePath=false ls-files
+		git -C "$root" -c core.quotePath=false ls-files --others --exclude-standard
+	} | sort -u
+)
+run_make=false run_go=false run_web=false
+if [[ "$mode" == quick ]]; then
+	if [[ -n "$backend" ]] && grep -Eq '\.go$|(^|/)go\.(mod|sum)$' <<<"$since_head"; then run_go=true; fi
+	if [[ -n "$web" ]] && grep -Eq '^(web/|api/)' <<<"$since_head"; then run_web=true; fi
+	if ! $run_go && ! $run_web; then
+		[[ -n "$backend" ]] && run_go=true
+		[[ -n "$web" ]] && run_web=true
+	fi
+else
+	if [[ -n "$mkdir" ]]; then run_make=true; elif [[ -n "$backend" ]]; then run_go=true; fi
+	[[ -n "$web" ]] && run_web=true
+fi
+# Database code changed since the last full pass (or, before any, since the main branch or HEAD):
+# the -short tests can't vouch for it.
+base=$(ecc_state_get "$sd" verified_tree)
+if [[ -z "$base" ]]; then
+	for ref in origin/HEAD origin/main main; do
+		if mb=$(git -C "$root" merge-base HEAD "$ref" 2>/dev/null) && base=$(git -C "$root" rev-parse -q --verify "$mb^{tree}" 2>/dev/null); then break; fi
+		base=""
+	done
+fi
+[[ -n "$base" ]] || base=$(ecc_head_tree "$root")
+db_code=false
+changed_since_base=$(ecc_code_changes "$root" "$base" "$before")
+grep -Eq '(^|/)migrations/|\.sql$|(^|/)repository/|(^|/)delivery/worker/|(^|/)platform/postgres/|(^|/)sqlc\.ya?ml$|(^|/)cmd/' <<<"$changed_since_base" && db_code=true
+# A package whose own tests use pgtest or skip under -short is database code too (a thin module's
+# worker and queries live in one package).
+if ! $db_code; then
+	while read -r d; do
+		[[ -n "$d" && -d "$root/$d" ]] || continue
+		if grep -lqE 'pgtest|testing\.Short\(\)' -- "$root/$d"/*_test.go 2>/dev/null; then db_code=true; break; fi
+	done < <(grep -E '\.go$' <<<"$changed_since_base" | xargs -r -n1 dirname 2>/dev/null | sort -u)
+fi
+
+# --- running steps -----------------------------------------------------------------------------
+declare -a rows_backend=() rows_web=() rows_hygiene=() failures=() warnings=()
+failed=false
+summary=""
+ran=0
+
+# fail_row <half> <name> <message> : a check that couldn't run counts as failed.
+fail_row() {
+	failed=true
+	summary+="${summary:+, }$2"
+	failures+=("$1 $2: $3")
+	case "$1" in backend) rows_backend+=("$2 ✗") ;; web) rows_web+=("$2 ✗") ;; *) rows_hygiene+=("$2 ✗") ;; esac
+}
+
+# step <half> <name> <dir> <command...> : run one check unless an earlier one failed.
+ran_steps=""
+step() {
+	local half=$1 name=$2 d=$3 out rc t0 cell
+	shift 3
+	if $failed; then
+		cell="$name –"
+	else
+		t0=$SECONDS
+		ran=$((ran + 1))
+		ran_steps+=" $half:$name"
+		printf '\n### %s %s (in %s): %s\n' "$half" "$name" "$d" "$*" >>"$log"
+		out=$(cd -- "$d" && "$@" 2>&1)
+		rc=$?
+		printf '%s\n### exit %s\n' "$out" "$rc" >>"$log"
+		if ((rc == 0)); then
+			cell="$name ✓"
+			printf 'ok   %s %s (%ss)\n' "$half" "$name" "$((SECONDS - t0))"
+		else
+			cell="$name ✗"
+			failed=true
+			summary+="${summary:+, }$name"
+			failures+=("$half $name ($*), exit $rc, last lines:"$'\n'"$(tail -n 40 <<<"$out" | sed 's/^/    /')")
+			printf 'FAIL %s %s (%ss)\n' "$half" "$name" "$((SECONDS - t0))"
+		fi
+	fi
+	case "$half" in
+	backend) rows_backend+=("$cell") ;;
+	web) rows_web+=("$cell") ;;
+	*) rows_hygiene+=("$cell") ;;
+	esac
+}
+
+# The Go test mode, as far as it can be known without running anything: with TEST_DATABASE_URL set
+# the PostgreSQL tests run; without it, a Makefile that mentions -short (the reference passes it
+# when the URL is missing) skips them.
+testmode="TEST_DATABASE_URL is not set (the Makefile doesn't mention -short: tests that need PostgreSQL skip or fail on their own)"
+if [[ -n "${TEST_DATABASE_URL:-}" ]]; then
+	testmode="with PostgreSQL (TEST_DATABASE_URL is set)"
+elif $run_go || [[ "$mode" == quick ]] || grep -q -- '-short' "$mkdir/Makefile" 2>/dev/null; then
+	testmode="-short (TEST_DATABASE_URL is not set: the PostgreSQL tests were skipped)"
+fi
+go_tests_ran=false
+
+if $run_go && [[ "$mode" == quick ]]; then
+	# the packages of the changed .go files, relative to the module: ".", "./internal/x"
+	pkgs=$(grep -E '\.go$' <<<"$since_head" | while read -r f; do
+		d=$(dirname -- "$root/$f")
+		[[ -d "$d" ]] || continue
+		case "$d/" in "$backend"/*) printf '.%s\n' "${d#"$backend"}" ;; esac
+	done | sort -u)
+	step backend build "$backend" go build ./...
+	if [[ -n "$pkgs" ]]; then
+		# shellcheck disable=SC2086
+		step backend vet "$backend" go vet $pkgs
+		# shellcheck disable=SC2086
+		step backend test "$backend" go test -short -count=1 $pkgs
+		[[ "$ran_steps" == *"backend:test"* ]] && go_tests_ran=true
+		testmode="-short (quick mode)"
+	else
+		step backend vet "$backend" go vet ./...
+	fi
+elif $run_go; then
+	short=(-short)
+	[[ -n "${TEST_DATABASE_URL:-}" ]] && short=()
+	step backend build "$backend" go build ./...
+	step backend vet "$backend" go vet ./...
+	step backend test "$backend" go test -race "${short[@]}" ./...
+	[[ "$ran_steps" == *"backend:test"* ]] && go_tests_ran=true
+elif $run_make && [[ "$mode" == pre-pr ]]; then
+	step backend "make ci" "$mkdir" make ci
+	[[ "$ran_steps" == *"backend:make ci"* ]] && go_tests_ran=true
+	# make ci passes its own TEST_FLAGS (-shuffle=on), so without a database its tests fail, not skip
+	[[ -z "${TEST_DATABASE_URL:-}" ]] && testmode="TEST_DATABASE_URL is not set: make ci runs the PostgreSQL tests, which fail without it"
+elif $run_make; then
+	block=$(target_block "$mkdir" check)
+	targets=$(sed -n '1s/^check: *//p' <<<"$block")
+	# check's own recipe would be skipped by running its prerequisites one by one
+	if [[ -z "$targets" ]] || grep -q $'^\t' <<<"$block"; then targets=check; fi
+	for t in $targets; do step backend "$t" "$mkdir" make "$t"; done
+	# The tests ran if a step named test, test-…, check or ci ran (not tools-check or fmt-check);
+	# when no target has such a name, only if every step ran.
+	test_named=false
+	for t in $targets; do [[ "$t" == test || "$t" == test-* || "$t" == check ]] && test_named=true; done
+	for t in $ran_steps; do
+		case "${t#backend:}" in test | test-* | check) [[ "$t" == backend:* ]] && go_tests_ran=true ;; esac
+	done
+	if ! $test_named && ! $failed; then go_tests_ran=true; fi
+fi
+
+if $run_web; then
+	pm=npm
+	command -v pnpm >/dev/null 2>&1 && pm=pnpm
+	if ! command -v node >/dev/null 2>&1; then
+		fail_row web package.json "node is not on PATH, so web/ can't be checked"
+	elif ! scripts=$(cd -- "$web" && node -e 'console.log(Object.keys(require("./package.json").scripts || {}).join("\n"))' 2>&1); then
+		fail_row web package.json "web/package.json can't be read: $(tail -n 1 <<<"$scripts")"
+	else
+		has_script() { grep -qx -- "$1" <<<"$scripts"; }
+		web_ran=$ran
+		if [[ "$mode" == quick ]]; then
+			has_script typecheck && step web typecheck "$web" "$pm" run typecheck
+			has_script test && step web test "$web" "$pm" run test
+		else
+			if has_script generate:api; then
+				# Regenerating the client must change nothing: then the committed client matches
+				# api/openapi.yaml. (Comparing with the index instead would fail on any unstaged edit.)
+				api_client_check() {
+					local t1 t2
+					t1=$(ecc_tree "$root") || return 1
+					"$pm" run generate:api || return 1
+					t2=$(ecc_tree "$root") || return 1
+					ecc_same_code "$root" "$t1" "$t2" && return 0
+					echo "generate:api changed these files, so the client didn't match the contract (they are regenerated now):"
+					ecc_code_changes "$root" "$t1" "$t2"
+					return 1
+				}
+				step web api-client "$web" api_client_check
+			fi
+			if has_script check; then
+				step web check "$web" "$pm" run check
+			else
+				for s in typecheck lint test; do has_script "$s" && step web "$s" "$web" "$pm" run "$s"; done
+			fi
+			[[ "$mode" == pre-pr ]] && has_script build && step web build "$web" "$pm" run build
+		fi
+		if ((ran == web_ran)) && ! $failed; then
+			fail_row web scripts "web/package.json has none of check, typecheck, lint, test: nothing ran"
+		fi
+	fi
+fi
+
+# --- hygiene of the change ---------------------------------------------------------------------
+if [[ "$mode" != quick ]]; then
+	if $failed; then
+		rows_hygiene+=("files –")
+	else
+		bad=$(git -C "$root" -c core.quotePath=false status --porcelain=v1 --untracked-files=all 2>/dev/null | cut -c4- |
+			grep -E '(^|/)\.env($|\.)|(^|/)(bin|node_modules|coverage|dist|\.next)/|\.(dump|pem|key|p12|sql\.gz)$|(^|/)dump[^/]*\.sql$' |
+			grep -Ev '(^|/)\.env\.(example|sample)$' || true)
+		if [[ -n "$bad" ]]; then
+			rows_hygiene+=("files ✗")
+			failed=true
+			summary+="${summary:+, }hygiene"
+			failures+=("hygiene: files that don't belong in a change (secrets, dumps, build output):"$'\n'"$(sed 's/^/    /' <<<"$bad")")
+		else
+			rows_hygiene+=("files ✓")
+		fi
+	fi
+	secret_re='-----BEGIN [A-Z ]*PRIVATE KEY-----|(password|passwd|secret|token|api[_-]?key)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"'[:space:]]{8,}["'"'"']'
+	secrets=$(
+		git -C "$root" diff -U0 HEAD 2>/dev/null | grep -E '^\+' | grep -Ev '^\+\+\+' | grep -En -- "$secret_re" | head -n 5
+		git -C "$root" ls-files -z --others --exclude-standard 2>/dev/null | (cd -- "$root" &&
+			xargs -0 -r bash -c 'for f; do [[ -f "$f" && $(wc -c <"$f") -lt 1048576 ]] && grep -IEHn -- "$0" "./$f"; done' "$secret_re" 2>/dev/null) | head -n 5
+	)
+	[[ -n "$secrets" ]] && warnings+=("possible secrets in added or new files (check them; not counted as a failure):"$'\n'"$(sed 's/^/    /' <<<"$secrets")")
+fi
+
+# --- result ---------------------------------------------------------------------------------------
+after=$(ecc_tree "$root") || after=""
+result=pass
+if $failed; then
+	result=fail
+elif ((ran == 0)); then
+	result=fail
+	summary="nothing ran"
+	failures+=("no check ran for this repository layout")
+elif [[ -z "$after" ]] || ! ecc_same_code "$root" "$before" "$after"; then
+	result=partial
+	summary="tree changed during the run"
+elif [[ "$mode" != quick ]] && $go_tests_ran && $db_code && [[ -z "${TEST_DATABASE_URL:-}" ]]; then
+	result=partial
+	summary="-short"
+elif [[ "$mode" == quick ]]; then
+	summary=quick
+fi
+[[ -n "$after" ]] || after=$before
+
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$started" "$(date -d "@$started" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || date '+%Y-%m-%dT%H:%M:%S%z')" \
+	"$mode" "$result" "$before" "$after" "$head" "$summary" >>"$sd/ledger.tsv"
+ecc_state_set "$sd" "last_tree=$after" "last_result=$result" "last_mode=$mode" "last_at=$started" "last_summary=$summary"
+if [[ "$mode" != quick ]]; then
+	if [[ "$result" == pass ]]; then
+		ecc_state_set "$sd" "verified_tree=$after" "verified_at=$started" "verified_mode=$mode"
+	elif ecc_same_code "$root" "$(ecc_state_get "$sd" verified_tree)" "$after"; then
+		# the same code failed now (a flaky test, a tool that changed): it is no longer verified
+		ecc_state_set "$sd" "verified_tree=" "verified_at=" "verified_mode="
+	fi
+fi
+ecc_status_refresh "$root" "$sd" "$after" >/dev/null
+ls -1t -- "$sd/logs" 2>/dev/null | tail -n +21 | while read -r old; do rm -f -- "$sd/logs/$old"; done
+
+# --- report ---------------------------------------------------------------------------------------
+label=$(tr '[:lower:]' '[:upper:]' <<<"$result")
+printf '\nVERIFICATION (%s): %s\n\n' "$mode" "$label"
+if $run_make || $run_go; then
+	printf 'backend  %s\n' "$(printf '%s  ' ${rows_backend[@]+"${rows_backend[@]}"})"
+	$go_tests_ran && printf '         Go tests: %s\n' "$testmode"
+elif [[ -n "$backend$mkdir" ]]; then
+	printf 'backend  not run (quick: the change doesn'"'"'t touch it)\n'
+fi
+if $run_web; then
+	printf 'web      %s\n' "$(printf '%s  ' ${rows_web[@]+"${rows_web[@]}"})"
+elif [[ -n "$web" ]]; then
+	printf 'web      not run (quick: the change doesn'"'"'t touch it)\n'
+fi
+((${#rows_hygiene[@]})) && printf 'hygiene  %s\n' "$(printf '%s  ' "${rows_hygiene[@]}")"
+if ((${#failures[@]})); then
+	printf '\nFailures:\n'
+	printf -- '- %s\n' "${failures[@]}"
+fi
+if ((${#warnings[@]})); then
+	printf '\nWarnings:\n'
+	printf -- '- %s\n' "${warnings[@]}"
+fi
+case "$result" in
+partial) printf '\nPARTIAL: %s. Not verified: run the missing part (TEST_DATABASE_URL for the PostgreSQL tests) or report a line that starts with NOT VERIFIED and this reason.\n' "$summary" ;;
+fail) printf '\nNot verified: fix the failure and run again, or report a line that starts with NOT VERIFIED and the failure.\n' ;;
+esac
+printf '\nLog: %s\nLedger: %s %s on tree %s (HEAD %s)\n' "$log" "$mode" "$result" "${after:0:12}" "${head:0:12}"
+
+case "$result" in
+pass) exit 0 ;;
+fail) exit 1 ;;
+*) exit 3 ;;
+esac

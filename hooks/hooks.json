@@ -1,5 +1,5 @@
 {
-  "description": "everything-claude-code (Go + Next.js): point sessions and subagents at STACK.md, the reference and the skills, protect generated files, format and check edited Go/TS files, catch leftover debug output before finishing",
+  "description": "everything-claude-code (Go + Next.js), only in repositories with .claude/ecc.json: point sessions and subagents at STACK.md, the reference and the skills; say which checks are off for lack of tools; guard edits and commands that get around a check; keep each agent on the model and effort of its role (no overrides by the caller, no forks; opus/max for the heavy roles only after the heavy model's limit error) and ask before a Workflow starts agents; keep the lead session within 20 lines of code per commit and away from writing code through the shell; refuse switching the guards off in settings and touching the marker or the session transcripts; format and check edited Go/TS files; keep a ledger of verified trees and send a session or subagent back (up to twice) when it finishes unverified code without saying so; catch leftover debug output; suggest /compact at phase boundaries",
   "hooks": {
     "SessionStart": [
       {
@@ -8,6 +8,16 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/context-hint.sh\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/doctor.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/verify-gate.sh\"",
+            "timeout": 30
           }
         ]
       }
@@ -19,6 +29,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/context-hint.sh\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/verify-gate.sh\"",
+            "timeout": 30
           }
         ]
       }
@@ -29,8 +44,41 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/protect-generated.sh\"",
-            "timeout": 10
+            "command": "s=\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/guard-edit.sh\"; if [ -r \"$s\" ]; then exec bash \"$s\"; fi; printf '{\"systemMessage\":\"ecc: %s is missing, so this call went unchecked; restore the plugin files and run /reload-plugins\"}\\n' \"$s\"",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "s=\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/guard-bash.sh\"; if [ -r \"$s\" ]; then exec bash \"$s\"; fi; printf '{\"systemMessage\":\"ecc: %s is missing, so this call went unchecked; restore the plugin files and run /reload-plugins\"}\\n' \"$s\"",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task|Workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "s=\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/guard-agent.sh\"; if [ -r \"$s\" ]; then exec bash \"$s\"; fi; printf '{\"systemMessage\":\"ecc: %s is missing, so this call went unchecked; restore the plugin files and run /reload-plugins\"}\\n' \"$s\"",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "SubagentHandback",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/verify-gate.sh\"",
+            "timeout": 30
           }
         ]
       }
@@ -43,6 +91,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/post-edit.sh\"",
             "timeout": 120
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/suggest-compact.sh\"",
+            "timeout": 5
           }
         ]
       }
@@ -53,6 +106,22 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/stop-check.sh\"",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/verify-gate.sh\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/verify-gate.sh\"",
             "timeout": 30
           }
         ]

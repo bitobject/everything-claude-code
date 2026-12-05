@@ -3,77 +3,27 @@ description: Create, compare or list named git checkpoints during a long task (c
 argument-hint: "<create|verify|list|clear> [name]"
 ---
 
-# Checkpoint Command
-
-Create or verify a checkpoint in your workflow.
-
-## Usage
-
-`/ecc:checkpoint [create|verify|list] [name]`
-
-## Create Checkpoint
-
-When creating a checkpoint:
-
-1. Run `/ecc:verify quick` to ensure the current state is clean
-2. Create a git stash or commit with checkpoint name
-3. Log checkpoint to `.claude/checkpoints.log`:
+Run the plugin's script with $ARGUMENTS (if empty: `list`):
 
 ```bash
-echo "$(date +%Y-%m-%d-%H:%M) | $CHECKPOINT_NAME | $(git rev-parse --short HEAD)" >> .claude/checkpoints.log
+${CLAUDE_PLUGIN_ROOT}/bin/ecc-checkpoint create <name>     # or: verify <name> | list | clear
 ```
 
-4. Report checkpoint created
+- A checkpoint is a commit of the working copy as it is on disk (tracked files and untracked files
+  git doesn't ignore), stored as `refs/ecc/checkpoints/<name>`. The branch, the index and the files
+  don't change; each one is logged in `.git/ecc/checkpoints.log`. Names: letters, digits, `.`, `_`
+  and `-`.
+- `create <name>` runs `ecc-verify quick` first and makes no checkpoint unless it passes. If it
+  doesn't, show the failing lines and ask whether to fix them first or to checkpoint anyway with
+  `--skip-check`; never add `--skip-check` on your own. An existing name needs `--force`.
+- `verify <name>`: what changed since the checkpoint (`git diff --stat`, checkpoint → working copy),
+  then the `ecc-verify quick` result; it exits 1 when that check doesn't pass.
+- `list`: each checkpoint with its time, commit and whether the working copy still matches it.
+- `clear`: keeps the newest 5 and deletes the older ones.
+- Report what the script printed.
+- Going back: `git diff refs/ecc/checkpoints/<name> -- <path>` shows a file's changes since then,
+  and `git restore --source=refs/ecc/checkpoints/<name> -- <path>` brings it back. Restoring more
+  than the files the user named overwrites their work: ask first.
 
-## Verify Checkpoint
-
-When verifying against a checkpoint:
-
-1. Read checkpoint from log
-2. Compare current state to checkpoint:
-   - Files added since checkpoint
-   - Files modified since checkpoint
-   - Test pass rate now vs then
-   - Coverage now vs then
-
-3. Report:
-```
-CHECKPOINT COMPARISON: $NAME
-============================
-Files changed: X
-Tests: +Y passed / -Z failed
-Coverage: +X% / -Y%
-Build: [PASS/FAIL]
-```
-
-## List Checkpoints
-
-Show all checkpoints with:
-- Name
-- Timestamp
-- Git SHA
-- Status (current, behind, ahead)
-
-## Workflow
-
-Typical checkpoint flow:
-
-```
-[Start] --> /ecc:checkpoint create "feature-start"
-   |
-[Implement] --> /ecc:checkpoint create "core-done"
-   |
-[Test] --> /ecc:checkpoint verify "core-done"
-   |
-[Refactor] --> /ecc:checkpoint create "refactor-done"
-   |
-[PR] --> /ecc:checkpoint verify "feature-start"
-```
-
-## Arguments
-
-$ARGUMENTS:
-- `create <name>` - Create named checkpoint
-- `verify <name>` - Verify against named checkpoint
-- `list` - Show all checkpoints
-- `clear` - Remove old checkpoints (keeps last 5)
+Typical flow: `create feature-start` → implement → `create core-done` → refactor →
+`verify core-done` → before the PR, `verify feature-start` for the whole change.

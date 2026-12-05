@@ -82,7 +82,7 @@ Explore, Plan, general-purpose) с первого хода знает, где л
 | go-reviewer | ревью | Write, Edit, NotebookEdit, Agent | go-clean-architecture, golang-patterns |
 | database-reviewer | ревью | Write, Edit, NotebookEdit, Agent | postgres-patterns |
 | typescript-reviewer | ревью | Write, Edit, NotebookEdit, Agent | nextjs-patterns |
-| security-reviewer | ревью | Write, Edit, NotebookEdit, Agent | security-review |
+| security-reviewer | ревью | Write, Edit, NotebookEdit, Agent | security-patterns |
 | seo-specialist | аудит, код не правит | Write, Edit, NotebookEdit, Agent | seo |
 | architect | пишет ADR и docs | Agent | go-clean-architecture |
 | planner | пишет план | Agent | go-clean-architecture |
@@ -91,6 +91,11 @@ Explore, Plan, general-purpose) с первого хода знает, где л
 
 Остальные скиллы агент видит в общем списке. В тексте каждого агента они названы `ecc:<имя>` с
 указанием загрузить их через Skill, если задача их касается.
+
+Имя предзагружаемого скилла не совпадает со встроенным скиллом Claude Code: голое имя в `skills:`
+при таком совпадении подгружает встроенный. Поэтому скилл безопасности называется
+`security-patterns`. Прежнее имя `security-review` совпадало со встроенным `/security-review`, и
+агент `security-reviewer` падал на старте без удалённого репозитория `origin` (2026-11-19).
 
 ## Scope
 - In:

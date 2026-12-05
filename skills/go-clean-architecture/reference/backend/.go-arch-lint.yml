@@ -1,7 +1,10 @@
 # Enforces the dependency rule from STACK.md. Run: bin/go-arch-lint check (pinned binary, see
 # tools/tools.lock). go-arch-lint checks imports between project packages and vendors; it always
 # allows the standard library, so depguard (.golangci.yml) checks which standard packages the
-# inner layers may use, and internal/archtest checks struct tags, Restore* calls and SQL schemas.
+# inner layers may use, and internal/archtest checks struct tags, Restore* calls, test-support
+# imports and SQL schemas. `make arch-policy` checks this file: it adds forbidden imports to a
+# copy of backend/ and fails unless go-arch-lint reports each one (entity/contract → platform,
+# entity → usecase, a module → another module's internals), so widening those rules is caught.
 #
 # Modules and how they depend on each other (no cycles; a module reaches another only through
 # that module's contract package):
@@ -58,7 +61,10 @@ components:
     in: cmd/**
 
   # Test support: imported only by _test.go files (which go-arch-lint skips), so no component may
-  # depend on these; production code that imports a fake or a test database fails the check.
+  # depend on these. main (cmd/**) may import any package of the module, so the check that no
+  # production file imports a fake or a test database is internal/archtest
+  # (TestOnlyTestsImportTestSupport: no non-test file imports a package whose path has an
+  # element ending in "test").
   platform-pgtest:
     in: internal/platform/postgres/pgtest
   api-test:

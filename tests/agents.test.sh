@@ -38,17 +38,21 @@ for i, line in enumerate(front):
 }
 
 REVIEW=Agent,Edit,NotebookEdit,Write
-expect() { # expect <agent> -> "<disallowedTools>|<skills>", both sorted and comma-separated
+# The model table is the user's: design and every review on the heavy model, implementation on the
+# mid one, mechanics on the cheap one (hooks/scripts/guard-agent.sh keeps callers from overriding it).
+HEAVY="fable|xhigh" MID="opus|high" CHEAP="sonnet|high"
+expect() { # expect <agent> -> "<disallowedTools>|<skills>|<model>|<effort>", lists sorted and comma-separated
 	case "$1" in
-	code-reviewer) echo "$REVIEW|openapi-contract-first" ;;
-	go-reviewer) echo "$REVIEW|go-clean-architecture,golang-patterns" ;;
-	database-reviewer) echo "$REVIEW|postgres-patterns" ;;
-	typescript-reviewer) echo "$REVIEW|nextjs-patterns" ;;
-	security-reviewer) echo "$REVIEW|security-review" ;;
-	seo-specialist) echo "$REVIEW|seo" ;;
-	architect | planner) echo "Agent|go-clean-architecture" ;;
-	tdd-guide) echo "Agent|go-clean-architecture,tdd-workflow" ;;
-	go-build-resolver | build-error-resolver | e2e-runner | doc-updater | refactor-cleaner) echo "Agent|" ;;
+	code-reviewer) echo "$REVIEW|openapi-contract-first|$HEAVY" ;;
+	go-reviewer) echo "$REVIEW|go-clean-architecture,golang-patterns|$HEAVY" ;;
+	database-reviewer) echo "$REVIEW|postgres-patterns|$HEAVY" ;;
+	typescript-reviewer) echo "$REVIEW|nextjs-patterns|$HEAVY" ;;
+	security-reviewer) echo "$REVIEW|security-patterns|$HEAVY" ;;
+	seo-specialist) echo "$REVIEW|seo|$HEAVY" ;;
+	architect | planner) echo "Agent|go-clean-architecture|$HEAVY" ;;
+	tdd-guide) echo "Agent|go-clean-architecture,tdd-workflow|$MID" ;;
+	e2e-runner | refactor-cleaner) echo "Agent||$MID" ;;
+	go-build-resolver | build-error-resolver | doc-updater) echo "Agent||$CHEAP" ;;
 	*) echo "unknown" ;;
 	esac
 }
@@ -59,13 +63,18 @@ for f in "$ROOT"/agents/*.md; do
 	a=$(basename "$f" .md) count=$((count + 1))
 	want=$(expect "$a")
 	[[ "$want" != unknown ]]; check "$a: is in the role table" $?
+	IFS='|' read -r want_tools want_skills want_model want_effort <<<"$want"
 	[[ "$(fm "$f" name)" == "$a" ]]; check "$a: name matches the file name" $? "$(fm "$f" name)"
 	[[ -z "$(fm "$f" tools)" ]]; check "$a: no tools: allowlist (tools are inherited)" $? "$(fm "$f" tools)"
 	got=$(fm "$f" disallowedTools)
-	[[ "$got" == "${want%%|*}" ]]; check "$a: disallowedTools = ${want%%|*}" $? "$got"
+	[[ "$got" == "$want_tools" ]]; check "$a: disallowedTools = $want_tools" $? "$got"
 	got=$(fm "$f" skills)
-	[[ "$got" == "${want#*|}" ]]; check "$a: skills = ${want#*|}" $? "$got"
-	IFS=, read -r -a preload <<<"${want#*|}"
+	[[ "$got" == "$want_skills" ]]; check "$a: skills = $want_skills" $? "$got"
+	got=$(fm "$f" model)
+	[[ "$got" == "$want_model" ]]; check "$a: model = $want_model" $? "$got"
+	got=$(fm "$f" effort)
+	[[ "$got" == "$want_effort" ]]; check "$a: effort = $want_effort" $? "$got"
+	IFS=, read -r -a preload <<<"$want_skills"
 	((${#preload[@]} <= 32)); check "$a: at most 32 preloaded skills" $?
 	for s in ${preload[@]+"${preload[@]}"}; do
 		[[ -f "$ROOT/skills/$s/SKILL.md" && "$(fm "$ROOT/skills/$s/SKILL.md" disable-model-invocation)" != true ]]
@@ -150,6 +159,17 @@ check "setup-project step 7 writes .claude/ecc.json at the repository root, for 
 s8=$(step "$ROOT/skills/setup-project/SKILL.md" 8)
 [[ "$s8" == Report* && "$s8" == *marker* ]]
 check "setup-project step 8 reports the marker" $? "$s8"
+
+# --- claims fixed by docs/plans/deterministic-guardrails.md stay fixed (AC8, AC9) ------------------
+out=$(grep -n -i -E 'money[^.]*numeric|numeric[^.]*money' "$ROOT/agents/database-reviewer.md")
+[[ -z "$out" ]]; check "database-reviewer: money only in bigint minor units, as rules/sql.md (no numeric)" $? "$out"
+out=$(grep -n 'CHECKPOINT_NAME' "$ROOT/commands/checkpoint.md")
+[[ -z "$out" ]] && grep -q '${CLAUDE_PLUGIN_ROOT}/bin/ecc-checkpoint' "$ROOT/commands/checkpoint.md"
+check "/ecc:checkpoint runs ecc-checkpoint, no unset \$CHECKPOINT_NAME" $? "$out"
+out=$(grep -rn -E 'tool ==|~/\.claude/skills/' "$ROOT/skills" "$ROOT/commands" "$ROOT/agents" --include='*.md')
+[[ -z "$out" ]]; check "no hook snippets with the old matcher syntax or the ~/.claude/skills path" $? "$out"
+[[ ! -e "$ROOT/skills/strategic-compact/suggest-compact.sh" ]] && grep -q 'suggest-compact.sh' "$ROOT/hooks/hooks.json"
+check "strategic-compact: the hook ships in hooks.json, not as a script to wire by hand" $?
 
 echo "--- $pass passed, $fail failed"
 [[ $fail == 0 ]]

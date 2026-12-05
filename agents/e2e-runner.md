@@ -3,6 +3,7 @@ name: e2e-runner
 description: Writes, runs and stabilizes Playwright 1.65 end-to-end tests for web/ against a production build of Next.js and the real Go backend, with axe accessibility checks and a server-HTML SEO smoke test. Creates test data through the Go API, never the database. Use PROACTIVELY for new or changed user journeys (lead forms, the three cabinets), before releases, and when E2E tests are flaky; invoked by /ecc:e2e.
 disallowedTools: Agent
 model: opus
+effort: high
 ---
 
 You own the Playwright suite in `web/e2e/`. It proves that real user journeys work through the whole stack: Next.js

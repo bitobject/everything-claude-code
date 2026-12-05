@@ -16,9 +16,9 @@ drives these tests is in the `tdd-workflow` skill.
 - Stdlib `testing` + `go-cmp`: `if got != want { t.Errorf(...) }` and `cmp.Diff(want, got)`, no
   assertion library. Messages: `Func(args) = got, want want`; diffs say `(-want +got)`.
 - `t.Fatal` when the test cannot continue, `t.Error` to report and keep checking.
-- `t.Context()` for every call that takes a context. It is cancelled just before the `Cleanup`
-  functions run, so cleanups use `context.WithoutCancel(t.Context())` (with a timeout when they
-  wait on something).
+- `t.Context()` for every call that takes a context (usetesting fails `context.Background()` and
+  `context.TODO()` in a test). It is cancelled just before the `Cleanup` functions run, so
+  cleanups use `context.WithoutCancel(t.Context())` (with a timeout when they wait on something).
 - Always `-race`. `-shuffle=on` runs in CI (`make ci`): it disables the test cache, so the local
   loop leaves it out.
 - **PostgreSQL tests**: with `-short` they skip (the fast local loop, `make test` without
@@ -41,7 +41,7 @@ drives these tests is in the `tdd-workflow` skill.
 | `internal/api` | requests the contract rejects: 400/401/404/405/413/415 as problems | a server that must not be reached | `internal/api/api_test.go` |
 | `delivery/worker`, thin workers | golden JSON of the args, cancel vs retry, idempotency on PostgreSQL | a fake facade or the fake store | `leads/delivery/worker`, `notifications` |
 | `cmd/api`, `cmd/worker` | end to end on PostgreSQL through what `main` wires | none | `cmd/api/api_test.go`, `cmd/worker/worker_test.go` |
-| architecture | struct tags, `Restore*` callers, SQL schemas, River migrations | none | `internal/archtest`, `migrations/river_test.go` |
+| architecture | struct tags, `Restore*` callers, test-support imports, SQL schemas in queries and migrations, River migrations | none | `internal/archtest`, `migrations/river_test.go` |
 | browser journeys | Playwright from `web/` (`e2e-runner` agent) | none | — |
 
 Most tests go to `entity` and `usecase`: fast, and they cover the business rules. Adapter tests
@@ -104,7 +104,8 @@ inputs Go writes to `testdata/fuzz/`, they become regression cases.
 
 ## usecase: the in-memory store
 
-`usecase/usecasetest` (only test files import it; go-arch-lint fails production code that does):
+`usecase/usecasetest` (only test files import it; `internal/archtest` fails production code that
+does, `cmd/` included):
 - `Store` implements every storage port of the module (`UnitOfWork`, the repositories, the query
   port, the purge port). It keeps values, not pointers, so a change survives only if the port
   saves it. `Do` runs on a copy of the state that replaces it only when `fn` returns nil: a
@@ -271,10 +272,18 @@ prove the wiring, the layer tests prove the rules.
 ## Architecture tests
 
 - `internal/archtest`: no struct tags in `entity`/`usecase` (test-support directories excepted),
-  `entity.Restore*` called only from `repository/`, and every module's `queries/*.sql` names only
-  its own schema (not another module's, not `river`). A new module is found automatically.
+  `entity.Restore*` called only from `repository/`, no non-test file (`cmd/` included) imports
+  test support (a package path element ending in `test`: `pgtest`, `apitest`, `usecasetest`),
+  every module's `queries/*.sql` names only its own schema (not another module's, not `river`),
+  and every module migration (`<version>_<module>[_<what>].sql`) names no other schema and
+  creates, changes and drops only `<module>.`-qualified objects. A new module is found
+  automatically.
 - `migrations/river_test.go`: the `*_river_*.sql` files are River's migrations for the River
   version in `go.mod`, unchanged.
+- `make arch-policy`: in a copy of `backend/`, forbidden imports (entity → platform, entity →
+  usecase, contract → platform, a module → another module's non-contract package) that
+  go-arch-lint must all report, so widening one of those rules in `.go-arch-lint.yml` fails
+  `make check` (other widening is left to the guard's question and to review).
 - go-arch-lint, depguard and these tests are checked against deliberate violations when they are
   changed (the reference README lists the ones that were).
 

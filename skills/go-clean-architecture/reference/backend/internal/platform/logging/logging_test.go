@@ -16,7 +16,7 @@ import (
 func TestContextAttributesReachEveryLine(t *testing.T) {
 	traceID, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
 	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
-	traced := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
+	traced := trace.ContextWithSpanContext(t.Context(), trace.NewSpanContext(trace.SpanContextConfig{
 		TraceID: traceID, SpanID: spanID, TraceFlags: trace.FlagsSampled,
 	}))
 
@@ -25,10 +25,10 @@ func TestContextAttributesReachEveryLine(t *testing.T) {
 		ctx  context.Context
 		want map[string]any
 	}{
-		{name: "nothing in the context", ctx: context.Background(), want: map[string]any{}},
+		{name: "nothing in the context", ctx: t.Context(), want: map[string]any{}},
 		{
 			name: "request ID",
-			ctx:  logging.WithRequestID(context.Background(), "req-1"),
+			ctx:  logging.WithRequestID(t.Context(), "req-1"),
 			want: map[string]any{"request_id": "req-1"},
 		},
 		{

@@ -1,5 +1,7 @@
 # vacuum ruleset for api/openapi.yaml (make api-lint; pinned binary, see tools/tools.lock).
-# Errors fail make check; warnings are advice. Changing this file changes a check.
+# Only errors fail make check (vacuum lint --fail-severity defaults to error); warnings are
+# advice. Most rules of the recommended set are warnings, so a rule the skills require is raised
+# to error here, by its vacuum id. Changing this file changes a check.
 extends: [[vacuum:oas, recommended]]
 rules:
   # Advice we don't follow on purpose.
@@ -10,6 +12,9 @@ rules:
   operation-operationId: error
   operation-tags: error
   operation-tag-defined: error
+  paths-kebab-case: error        # /v1/lead-sources, not /v1/leadSources or /v1/lead_sources
+  component-description: error   # every component (schema, parameter, response, ...) says what it is
+  camel-case-properties: error   # every schema's properties, inline too; overlaps properties-camel-case
 
   problem-default-response:
     description: 'Every operation declares a `default` problem response.'

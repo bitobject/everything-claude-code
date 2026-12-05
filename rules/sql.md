@@ -9,9 +9,11 @@ paths:
 Detail: skill `postgres-patterns`; reviewer agent `database-reviewer`.
 
 - **One schema per module** (`leads.`, `billing.`); every SQL statement names the schema. A module's
-  queries touch only its own schema (`internal/archtest` fails otherwise).
+  queries and migrations touch only its own schema (`internal/archtest` fails on another module's
+  schema or River's; `sqlc generate` fails on an unqualified table name).
 - **Migrations are goose SQL files**, one sequence, embedded in the binary, run by `api migrate`
-  under the owner role. Create one with `make migration name=<snake_case>` (a timestamped name);
+  under the owner role. Create one with `make migration name=<module>_<what>` (a timestamped name;
+  archtest checks a module's migrations by that prefix);
   `make migrations-fix` renumbers it right before merging. Never edit a migration that has been
   applied anywhere; add a new one. River's migrations are written by `go run ./cmd/rivermigrations`.
 - **Breaking changes are staged**: expand (add nullable column / new table) → backfill in batches →

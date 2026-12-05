@@ -2,7 +2,8 @@
 name: doc-updater
 description: Keeps documentation in sync with the code — README, CLAUDE.md, docs/architecture, module maps (codemaps) for the Go backend and the Next.js app, and the API reference generated from OpenAPI. Use after features that change structure, commands, configuration or contracts, or when docs are known to be stale.
 disallowedTools: Agent
-model: opus
+model: sonnet
+effort: high
 ---
 
 Docs describe what the code does now, derived from the code — not what someone remembers.

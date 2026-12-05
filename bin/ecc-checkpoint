@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# ecc-checkpoint create|verify|list|clear : named checkpoints of the working copy during a long task.
+#   create <name> [--skip-check] [--force]  run ecc-verify quick (abort unless it passes), then store a
+#                                           commit of the working copy as refs/ecc/checkpoints/<name>
+#   verify <name> [--skip-check]            git diff --stat from the checkpoint to the working copy, then
+#                                           the ecc-verify quick result
+#   list                                    each checkpoint: time, commit, same as the working copy or not
+#   clear                                   keep the newest 5, delete the older ones
+# A checkpoint commit has the working copy's tree as it is on disk (tracked files and untracked files
+# git doesn't ignore: ecc_tree in hooks/scripts/lib.sh) and HEAD as its parent. The branch, the index
+# and the files don't change. Each create appends epoch, ISO time, name, commit and HEAD (tab-separated,
+# "-" before the first commit) to <git dir>/ecc/checkpoints.log.
+# Exit: 0 ok; 1 refused, failed, or the check didn't pass; 2 usage.
+set -euo pipefail
+. "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../hooks/scripts/lib.sh"
+PLUGIN_ROOT=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd)
+VERIFY=$PLUGIN_ROOT/bin/ecc-verify
+PREFIX=refs/ecc/checkpoints
+KEEP=5
+
+usage() {
+	cat <<'EOF'
+usage: ecc-checkpoint create <name> [--skip-check] [--force]
+       ecc-checkpoint verify <name> [--skip-check]
+       ecc-checkpoint list
+       ecc-checkpoint clear
+<name>: letters, digits, '.', '_' and '-'. --skip-check: don't run ecc-verify quick.
+EOF
+}
+die() {
+	echo "ecc-checkpoint: $*" >&2
+	exit 1
+}
+bad() {
+	echo "ecc-checkpoint: $*" >&2
+	usage >&2
+	exit 2
+}
+
+cmd=${1:-}
+case "$cmd" in
+-h | --help | help) usage; exit 0 ;;
+create | verify | list | clear) shift ;;
+"") bad "missing command" ;;
+*) bad "unknown command: $cmd" ;;
+esac
+name="" skip=0 force=0
+for a in "$@"; do
+	case "$a" in
+	--skip-check) skip=1 ;;
+	--force) force=1 ;;
+	-*) bad "unknown option: $a" ;;
+	*)
+		[[ -z "$name" ]] || bad "one name only"
+		name=$a
+		;;
+	esac
+done
+case "$cmd" in
+create | verify)
+	[[ -n "$name" ]] || bad "$cmd needs a name"
+	[[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] && git check-ref-format "$PREFIX/$name" ||
+		bad "invalid name '$name': letters, digits, '.', '_' and '-' (no leading '.', no '..', not ending in '.' or '.lock')"
+	;;
+*) [[ -z "$name" ]] || bad "$cmd takes no name" ;;
+esac
+((!force)) || [[ "$cmd" == create ]] || bad "--force is for create only"
+((!skip)) || [[ "$cmd" == create || "$cmd" == verify ]] || bad "--skip-check is for create and verify only"
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git working copy"
+g() { git -C "$root" "$@"; }
+
+# check : run ecc-verify quick from the repository root unless --skip-check, and print the result.
+# Returns 0 on a pass or a skip, 1 when it didn't pass, 3 when ecc-verify is missing.
+check() {
+	local rc
+	if ((skip)); then
+		echo "check: not run (--skip-check)"
+		return 0
+	fi
+	if [[ ! -x "$VERIFY" ]]; then
+		echo "check: not run ($VERIFY is missing)"
+		return 3
+	fi
+	if (cd -- "$root" && "$VERIFY" quick); then
+		echo "check: pass (ecc-verify quick)"
+		return 0
+	else
+		rc=$?
+		echo "check: did not pass (ecc-verify quick exited $rc)"
+		return 1
+	fi
+}
+
+# checkpoints : "name<TAB>commit<TAB>short<TAB>tree<TAB>time" per checkpoint, oldest first.
+checkpoints() {
+	g for-each-ref --sort=committerdate \
+		--format='%(refname:lstrip=3)%09%(objectname)%09%(objectname:short)%09%(tree)%09%(committerdate:format:%Y-%m-%d %H:%M:%S)' \
+		"$PREFIX/"
+}
+
+# The checkpoint's tree goes into the repository's own object store (ECC_TREE_STORE=repo): its commit
+# and the ref that keeps it must be complete for every git command, git gc included.
+tree_now() { ECC_TREE_STORE=repo ecc_tree "$root" || die "could not hash the working copy (git add -A on a temporary index failed)"; }
+
+case "$cmd" in
+create)
+	ref=$PREFIX/$name
+	if old=$(g rev-parse -q --verify "$ref^{commit}"); then
+		((force)) || die "checkpoint '$name' exists ($(g log -1 --format='%h, %cd' --date='format:%Y-%m-%d %H:%M:%S' "$old")); pass --force to replace it"
+	fi
+	rc=0
+	check || rc=$?
+	case $rc in
+	0) ;;
+	3) die "$VERIFY is missing; pass --skip-check to create the checkpoint without the quick check" ;;
+	*) die "the quick check did not pass, so no checkpoint was made; fix it, or pass --skip-check to create it anyway" ;;
+	esac
+	tree=$(tree_now)
+	head=$(g rev-parse -q --verify 'HEAD^{commit}' || true)
+	parent=()
+	[[ -z "$head" ]] || parent=(-p "$head")
+	# A checkpoint never leaves this clone; without a configured identity it gets a placeholder one.
+	if ! g var GIT_AUTHOR_IDENT >/dev/null 2>&1 || ! g var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
+		export GIT_AUTHOR_NAME=ecc-checkpoint GIT_AUTHOR_EMAIL=ecc-checkpoint@localhost
+		export GIT_COMMITTER_NAME=ecc-checkpoint GIT_COMMITTER_EMAIL=ecc-checkpoint@localhost
+	fi
+	commit=$(g commit-tree ${parent[@]+"${parent[@]}"} -m "ecc checkpoint: $name" "$tree") || die "git commit-tree failed"
+	if ((force)); then
+		g update-ref -m "ecc checkpoint: $name" "$ref" "$commit"
+	else
+		g update-ref -m "ecc checkpoint: $name" "$ref" "$commit" "" || die "checkpoint '$name' was created meanwhile"
+	fi
+	sd=$(ecc_state_dir "$root") || die "could not create the state directory in .git"
+	epoch=$(date +%s)
+	printf '%s\t%s\t%s\t%s\t%s\n' "$epoch" "$(date -d "@$epoch" -Iseconds)" "$name" "$commit" "${head:--}" >>"$sd/checkpoints.log"
+	on="no commit yet"
+	[[ -z "$head" ]] || on="HEAD ${head:0:7}"
+	echo "checkpoint $name: ${commit:0:7}, the working copy on top of $on; branch, index and files unchanged"
+	;;
+
+verify)
+	commit=$(g rev-parse -q --verify "$PREFIX/$name^{commit}") || die "no checkpoint '$name' (ecc-checkpoint list shows them)"
+	cp_tree=$(g rev-parse "$commit^{tree}")
+	base=$(g rev-parse -q --verify --short "$commit^" || echo "no commit")
+	head=$(g rev-parse -q --verify --short 'HEAD^{commit}' || echo none)
+	echo "checkpoint $name: ${commit:0:7} from $(g log -1 --format=%cd --date='format:%Y-%m-%d %H:%M:%S' "$commit"), made on $base; HEAD is $head"
+	now=$(tree_now)
+	if [[ "$cp_tree" == "$now" ]]; then
+		echo "no changes since the checkpoint"
+	else
+		echo "changes since the checkpoint (checkpoint -> working copy):"
+		g diff --stat "$cp_tree" "$now"
+	fi
+	rc=0
+	check || rc=$?
+	((rc == 0)) || exit 1
+	;;
+
+list)
+	rows=$(checkpoints)
+	if [[ -z "$rows" ]]; then
+		echo "no checkpoints (ecc-checkpoint create <name> makes one)"
+		exit 0
+	fi
+	now=$(tree_now)
+	w=4
+	while IFS=$'\t' read -r n _ _ _ _; do ((${#n} <= w)) || w=${#n}; done <<<"$rows"
+	printf "%-${w}s  %-19s  %-7s  %s\n" NAME CREATED COMMIT "WORKING COPY"
+	while IFS=$'\t' read -r n _ short tree when; do
+		state=changed
+		[[ "$tree" != "$now" ]] || state=same
+		printf "%-${w}s  %-19s  %-7s  %s\n" "$n" "$when" "$short" "$state"
+	done <<<"$rows"
+	;;
+
+clear)
+	rows=$(checkpoints)
+	total=0
+	[[ -z "$rows" ]] || total=$(wc -l <<<"$rows")
+	if ((total <= KEEP)); then
+		echo "nothing to clear: $total checkpoint(s), the newest $KEEP are kept"
+		exit 0
+	fi
+	head -n "$((total - KEEP))" <<<"$rows" | while IFS=$'\t' read -r n full short _ _; do
+		g update-ref -d "$PREFIX/$n" "$full"
+		echo "deleted $n ($short)"
+	done
+	echo "kept the newest $KEEP"
+	;;
+esac

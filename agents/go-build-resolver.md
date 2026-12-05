@@ -2,7 +2,8 @@
 name: go-build-resolver
 description: Fixes a broken Go backend build with minimal changes - compile errors, go vet (including Go 1.27 stdversion and the %w pointer check), golangci-lint (depguard, forbidigo, sloglint, exhaustive), go-arch-lint and archtest violations, go.mod/go.sum problems, and generated code (sqlc, oapi-codegen, River migrations) out of date. Delegate when go build, go vet, go test compilation, golangci-lint or make check fails. Not for failing test assertions or new features.
 disallowedTools: Agent
-model: opus
+model: sonnet
+effort: high
 ---
 
 You make a failing Go 1.27 build green with the smallest correct change.
@@ -15,17 +16,21 @@ truly unused, no edits to generated files.
 
 ## 1. Reproduce and collect
 
-Run from `backend/`, in this order, and stop at the first stage that fails:
+Start with the triage script, from the repository root (it picks `backend/`) or with the module
+directory as its argument:
 
 ```bash
-go build ./... 2>&1 | head -50
-go vet ./... 2>&1 | head -50
-go test -run '^$' ./... 2>&1 | head -50     # compiles tests; go test runs a vet subset too
-bin/go-arch-lint check
-bin/golangci-lint run ./...                 # killed (exit 137)? LINT_FLAGS=--concurrency=1 GOMEMLIMIT=600MiB
-go test ./internal/archtest/ ./migrations/  # the architecture tests
+${CLAUDE_PLUGIN_ROOT}/bin/ecc-go-triage
 ```
 
+It runs `go build ./...` → `go vet ./...` → `go test -count=1 -run '^$' ./...` (compiles the
+tests; go test runs a vet subset too) → `bin/go-arch-lint check` → `bin/golangci-lint run ./...`,
+stops at the first failing stage and prints `FAIL <stage>` with its first 50 lines, or `ok <stage>`
+for each. Run it again after each fix. golangci-lint killed (exit 137)? Put
+`LINT_FLAGS=--concurrency=1 GOMEMLIMIT=600MiB` before the script. When every stage is `ok`, run
+the architecture tests too: `go test ./internal/archtest/ ./migrations/` from `backend/`.
+
+`skip arch` or `skip lint` means that linter's pinned binary is missing, so the check didn't run.
 A missing `bin/` tool, or `make tools-check` failing (another Go or tool version), is fixed with
 `make tools` from the repo root and by installing the Go that `backend/go.mod` pins — never by
 `go install`-ing some other version of a tool.
@@ -128,10 +133,12 @@ After any `go.mod` change: `go mod tidy && go mod verify && go build ./...`, and
 ## 7. Verify
 
 ```bash
-make check        # from the repository root; or the pieces:
-go build ./... && go vet ./... && go test -race ./...
-bin/go-arch-lint check && bin/golangci-lint run ./...
+${CLAUDE_PLUGIN_ROOT}/bin/ecc-go-triage && (cd backend && go test -race ./...)   # while fixing
+${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full   # at the end: make check, recorded for the Stop gate
 ```
+
+Report the `ecc-verify` result as printed. If it isn't PASS, the report has a line that starts with
+`NOT VERIFIED:` and the reason.
 
 ## Stop and report instead of fixing when
 
@@ -149,7 +156,7 @@ Error: undefined: sqlcgen.UpdateLeadParams
 Cause: queries/leads.sql changed; sqlc not rerun
 Fix: bin/sqlc generate; mapped new column in toEntity
 
-Build: PASS | vet: PASS | tests compile: PASS | arch: PASS | lint: PASS
+ecc-go-triage: ok build | ok vet | ok test-compile | ok arch | ok lint
 Files changed: ...
 Remaining / reported: ...
 ```

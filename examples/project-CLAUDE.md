@@ -38,7 +38,8 @@ and deviations: `docs/adr/` (an accepted ADR wins over `STACK.md`).
   (sqlc, golangci-lint, go-arch-lint, goose, squawk, vacuum, oasdiff); once per clone and after the
   lock changes.
 - `make generate` — OpenAPI server + sqlc; `cd web && pnpm generate:api` — TS client.
-- `make check` — **definition of done** for the backend; `cd web && pnpm check` for the web.
+- `/ecc:verify` (`ecc-verify full`: it runs `make check` and `cd web && pnpm check` and records the
+  result for the plugin's Stop gate) — **definition of done**; CI runs `make ci`.
   `make ci` — what CI runs (shuffled tests on PostgreSQL, the contract's breaking-change gate).
 - One Go test: `cd backend && go test -race -run TestName ./internal/leads/usecase/`.
 - PostgreSQL tests need `TEST_DATABASE_URL` (the schema owner's DSN: `<how to get one>`); without

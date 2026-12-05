@@ -14,12 +14,9 @@ event=$(json_get '.hook_event_name')
 
 # The marker counts only at the repository root, where /ecc:setup-project writes it, never above it.
 # Claude Code sets CLAUDE_PROJECT_DIR to the launch directory, which can be a subdirectory such as
-# web/, so take the git root from there (from cwd when the variable is missing; outside git, the
-# directory itself).
-base=${CLAUDE_PROJECT_DIR:-$(json_get '.cwd')}
-[[ -n "$base" ]] || exit 0
-project=$(git -C "$base" rev-parse --show-toplevel 2>/dev/null) || project=$base
-[[ -f "$project/.claude/ecc.json" ]] || exit 0
+# web/, so ecc_enabled takes the git root from there (from cwd when the variable is missing; outside
+# git, the directory itself).
+ecc_enabled || exit 0
 
 root=${CLAUDE_PLUGIN_ROOT:-$(cd -- "$(dirname -- "$0")/../.." && pwd)}
 emit_context "$event" "ecc harness: stack defaults and pinned versions are in $root/STACK.md; an accepted ADR in docs/adr/ wins over it. Compiling reference app: $root/skills/go-clean-architecture/reference/. This project's conventions live in the ecc:* skills: before you start, load the ones that match your task with the Skill tool, unless they are already in your context."

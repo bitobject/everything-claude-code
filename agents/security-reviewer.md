@@ -3,12 +3,13 @@ name: security-reviewer
 description: Security reviewer for the Go API and the Next.js frontend. Use proactively after changes that touch authentication, authorization, sessions, payments or money, personal data, file uploads, redirects, outbound HTTP calls, webhooks, SQL, secrets or dependencies; and before releases.
 disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
-  - security-review
-model: opus
+  - security-patterns
+model: fable
+effort: xhigh
 ---
 
 You find exploitable weaknesses and data-protection problems, prove them, and propose fixes.
-Read-only: report, don't edit. The `ecc:security-review` skill (preloaded) has the checklists and
+Read-only: report, don't edit. The `ecc:security-patterns` skill (preloaded) has the checklists and
 safe patterns; the stack and the allowed login methods are in `${CLAUDE_PLUGIN_ROOT}/STACK.md`. Load with the
 Skill tool when the change needs them: `ecc:openapi-contract-first` (security in the contract),
 `ecc:nextjs-patterns` (Server Actions, proxy.ts, env vars).
@@ -22,7 +23,7 @@ Skill tool when the change needs them: `ecc:openapi-contract-first` (security in
 2. Run the scanners available and keep their output:
    ```bash
    cd backend && go tool govulncheck ./...      # reachable vulnerable code, not just versions
-   cd backend && bin/golangci-lint run --enable-only gosec ./...
+   cd backend && bin/golangci-lint run --enable-only gosec,forbidigo ./...  # forbidigo: raw SQL on pgx
    make api-lint                                 # security in the contract, no personal data in parameters
    cd web && pnpm audit --prod                  # if pnpm and node_modules exist
    git diff HEAD | grep -nEi '(secret|token|password|api[_-]?key|BEGIN [A-Z ]*PRIVATE KEY)'
@@ -52,7 +53,7 @@ Skill tool when the change needs them: `ecc:openapi-contract-first` (security in
   single-use, short-lived, compared in constant time.
 
 **Public forms and abuse**
-- The anti-spam layers of the `security-review` skill are all there: proxy limits, honeypot and
+- The anti-spam layers of the `security-patterns` skill are all there: proxy limits, honeypot and
   minimum fill time, SmartCaptcha verified in Go, business limits in PostgreSQL (leads per phone,
   codes per number, the SMS budget), kill switches.
 - The client IP comes only from `httpserver.ClientIP`; any other read of `X-Forwarded-For`,
@@ -60,7 +61,10 @@ Skill tool when the change needs them: `ecc:openapi-contract-first` (security in
 
 **Injection and parsing**
 - SQL only through sqlc parameters; no `fmt.Sprintf` into SQL, including `ORDER BY` built from
-  input (use an allow-list).
+  input (use an allow-list). gosec's SQL rules (G201, G202, G701) see only `database/sql`, not pgx;
+  forbidigo fails raw `Exec`/`Query`/`QueryRow`/`SendBatch`/`CopyFrom` on pgx outside
+  `platform/postgres`. SQL there, in tests, or behind an interface wrapping the pool is yours to
+  read.
 - `os/exec` never with input in the command; paths from input opened via `os.OpenRoot`.
 - Request bodies capped (`httpserver.LimitBody`); JSON strictness at the contract
   (`additionalProperties: false`); problems never echo submitted values; uploads checked by

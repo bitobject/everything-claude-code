@@ -33,7 +33,8 @@ Work inside out, in the steps a plan uses (`planner` agent): **entity + use case
 contract + delivery + wiring → web**. Each step compiles, is green and can merge before the next
 starts, so a failure always points at the layer you just touched. The contract is designed first
 (in the plan) but lands with its handler: the generated server interface doesn't compile without
-it. With a plan, implement one step and tick its box in the same change.
+it. With a plan, implement one step and tick it in the same change
+(`${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan tick docs/plans/<slug>.md <n>`).
 
 ### 1a. Entity: the rule
 
@@ -97,7 +98,7 @@ published when a later step fails. A new port method first gets a subtest in
 
 ### 2. Storage
 
-1. `make migration name=<what>` if the schema changes → query in `queries/*.sql` → `make generate`.
+1. `make migration name=<module>_<what>` if the schema changes → query in `queries/*.sql` → `make generate`.
 2. The store contract suite runs on PostgreSQL (`TestStoreContract` in `repository_test.go`, with
    `TEST_DATABASE_URL`); add adapter tests for what only PostgreSQL shows: each mapped constraint,
    locking, events and jobs only on commit.
@@ -121,8 +122,10 @@ idempotency; pin the args with a golden-JSON test.
 
 ### 4. Check
 
-`make check`, with `TEST_DATABASE_URL` set when storage, workers or wiring changed (say if the
-PostgreSQL tests didn't run). CI runs `make ci` (shuffled order, the breaking-change gate). A
+`${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full`: it runs `make check` (and `pnpm check` when web
+changed). Set `TEST_DATABASE_URL` when storage, workers or wiring changed; without it the result is
+PARTIAL (also when a package whose tests use `pgtest` changed), and the report gets a line that
+starts with `NOT VERIFIED:` and the reason. CI runs `make ci` (shuffled order, the breaking-change gate). A
 Playwright journey covers the feature end to end when users see it (see Web below).
 
 ## Bug fixes
@@ -236,6 +239,7 @@ missing a test. There is no percentage gate. See `/ecc:test-coverage`.
 
 - Every new behavior and every bug fix has a test that failed before the change.
 - Tests describe behavior in their names and assert outcomes, not calls.
-- `make check` (with PostgreSQL when storage, workers or wiring changed) and `pnpm check` are
-  green; nothing skipped except the PostgreSQL tests under `-short` in the local loop.
+- `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full` printed PASS (it runs `make check` and `pnpm check`;
+  with PostgreSQL when storage, workers or wiring changed); nothing skipped except the PostgreSQL
+  tests under `-short` in the local loop.
 - The contract test covers each new or changed operation, including its error responses.

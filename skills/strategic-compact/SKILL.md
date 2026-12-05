@@ -21,34 +21,17 @@ Strategic compaction at logical boundaries:
 
 ## How It Works
 
-The `suggest-compact.sh` script runs on PreToolUse (Edit/Write) and:
+The plugin's hook `hooks/scripts/suggest-compact.sh` runs after every Edit/Write in a repository set
+up by `/ecc:setup-project` (it has `.claude/ecc.json`); nothing to add to your settings.
 
-1. **Tracks tool calls** - Counts tool invocations in session
-2. **Threshold detection** - Suggests at configurable threshold (default: 50 calls)
-3. **Periodic reminders** - Reminds every 25 calls after threshold
+1. **Counts edits per session**, keyed on the session id, in the plugin's data directory.
+2. **At the threshold** (`ECC_COMPACT_THRESHOLD`, default 50 edits) and every 25 edits after it, it
+   shows you a message suggesting `/compact` if a phase just ended. Only you can run `/compact`, so the
+   message goes to you, not to Claude.
+3. `ECC_COMPACT_THRESHOLD=0` turns it off.
 
-## Hook Setup
-
-Add to your `~/.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [{
-      "matcher": "tool == \"Edit\" || tool == \"Write\"",
-      "hooks": [{
-        "type": "command",
-        "command": "~/.claude/skills/strategic-compact/suggest-compact.sh"
-      }]
-    }]
-  }
-}
-```
-
-## Configuration
-
-Environment variables:
-- `COMPACT_THRESHOLD` - Tool calls before first suggestion (default: 50)
+Before compacting, make sure what must survive is in files: the plan in `docs/plans/`, decisions in
+the plan or an ADR. After `/compact` the plugin's SessionStart hook adds its pointer line again.
 
 ## Best Practices
 
@@ -56,8 +39,3 @@ Environment variables:
 2. **Compact after debugging** - Clear error-resolution context before continuing
 3. **Don't compact mid-implementation** - Preserve context for related changes
 4. **Read the suggestion** - The hook tells you *when*, you decide *if*
-
-## Related
-
-- [The Longform Guide](https://x.com/affaanmustafa/status/2014040193557471352) - Token optimization section
-- Memory persistence hooks - For state that survives compaction

@@ -50,6 +50,6 @@ reason in its `CLAUDE.md`.
 6. Login, decided (`STACK.md`, "Login"): only Russian services — email by a one-time code or link
    (no passwords), Yandex ID, VK ID or a phone code; clients, lawyers and staff log in, each into
    their own cabinet; accounts with the same verified email are merged automatically, with the
-   safeguards in the `security-review` skill; sessions 7 days idle, 30 days absolute. Still open
+   safeguards in the `security-patterns` skill; sessions 7 days idle, 30 days absolute. Still open
    for the identity ADR: whether one person can hold several roles (a lawyer who is also a
    client). Codes by SMS and email make `identity` depend on `notifications`.

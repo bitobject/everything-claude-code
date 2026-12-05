@@ -69,10 +69,16 @@ linters:
             - pkg: log$
               desc: use the injected *slog.Logger, at the edge
     errcheck:
+      # No std-error-handling exclusion preset: it hides every unchecked Close and Flush (and
+      # Fprint*, os.Stdout/os.Stderr writes, os.Remove, os.Setenv), and a writer's Close or Flush
+      # error is the write's error. A read side's is ignored explicitly:
+      # `defer func() { _ = resp.Body.Close() }()`. errcheck's own defaults still skip fmt.Print*,
+      # fmt.Fprint* to os.Stderr and writes to bytes.Buffer and strings.Builder.
       check-type-assertions: true
     exhaustive:
       default-signifies-exhaustive: false # a new enum value must be handled everywhere
     forbidigo:
+      analyze-types: true # match by type (pgx.Tx.Exec), not by how the code names it
       forbid:
         - pattern: ^(fmt\.Print.*|print|println)$
           msg: use the injected *slog.Logger
@@ -82,6 +88,12 @@ linters:
           msg: inner layers take time from the Clock port
         - pattern: ^context\.(Background|TODO)$
           msg: take ctx from the caller (allowed in cmd/ and tests)
+        # SQL is a sqlc query with parameters; gosec's SQL rules know only database/sql. Raw SQL
+        # on pgx is for platform/postgres (pgtest, migrations), excluded below. Generated code
+        # (sqlcgen) and tests are skipped; SQL behind an interface of your own isn't seen.
+        - pattern: ^(pgxpool\.(Pool|Conn|Tx)|pgx\.(Conn|Tx)|sqlcgen\.DBTX)\.(Exec|Query|QueryRow|SendBatch|CopyFrom)$
+          pkg: ^github\.com/jackc/pgx/v5(/pgxpool)?$|/sqlcgen$
+          msg: write the SQL as a sqlc query (queries/*.sql); raw SQL on pgx is for platform/postgres only
     govet:
       enable:
         - nilness
@@ -119,10 +131,13 @@ linters:
         - secret
         - dsn
         - body
+    usetesting:
+      # Off by default: a test's ctx is t.Context(), cancelled when the test ends, so goroutines
+      # and queries a test started stop with it.
+      context-background: true
+      context-todo: true
   exclusions:
     generated: strict # skips files with the standard "Code generated ... DO NOT EDIT." header
-    presets:
-      - std-error-handling
     rules:
       - path: _test\.go
         linters: [forbidigo, gosec, errcheck, unparam]
@@ -133,6 +148,10 @@ linters:
       - path-except: ^internal/[^/]+/(entity|usecase)/
         linters: [forbidigo]
         text: time\.Now
+      # The pool, the migrations and pgtest run SQL that is no module's query.
+      - path: ^internal/platform/postgres/
+        linters: [forbidigo]
+        text: raw SQL on pgx
 
 formatters:
   enable:

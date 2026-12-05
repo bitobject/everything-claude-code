@@ -25,12 +25,14 @@ config, `internal/api`, handlers and their contract tests).
 5. **CI**: `make generate-check` (no drift between contract, server and client), `make api-lint`,
    and `make api-breaking` (oasdiff against `main`): a breaking change fails the build.
 
-Never edit generated files; the `protect-generated` hook denies it.
+Never edit generated files; in a repository with `.claude/ecc.json` the plugin's `guard-edit.sh`
+hook denies it.
 
 ## Designing operations
 
-- Paths: plural nouns, kebab-case, versioned prefix: `/v1/leads/{leadId}`; `/v1/leads/{leadId}/assign`
-  for a state transition that isn't a field update. Path params named `<thing>Id`.
+- Paths: plural nouns, kebab-case (vacuum `paths-kebab-case`), versioned prefix: `/v1/leads/{leadId}`;
+  `/v1/leads/{leadId}/assign` for a state transition that isn't a field update. Path params named
+  `<thing>Id`.
 - `operationId`: camelCase verb + noun (`createLead`, `listLeads`, `assignLead`). It becomes the Go
   method name; renaming it breaks the code.
 - `tags`: one per backend module (`leads`, `lawyers`), declared in the top-level `tags`.
@@ -48,7 +50,8 @@ Never edit generated files; the `protect-generated` hook denies it.
 ## Schemas
 
 - `components/schemas` for everything reused; nouns (`Lead`, `CreateLeadRequest`), each with a
-  `description`; properties camelCase.
+  `description` (vacuum `component-description`, every component); properties camelCase (vacuum
+  `camel-case-properties`).
 - Request bodies: `additionalProperties: false`, explicit `required`, bounds on every string
   (`maxLength`, `pattern`, `enum`, `const` or `format`: vacuum checks it) and number
   (`minimum`/`maximum`), `maxItems` on arrays. The validator enforces them before your code runs.
@@ -220,9 +223,10 @@ Details and caching: the `nextjs-patterns` skill.
 ## Review checklist
 
 `make api-lint` already enforces: operationId and tags, a `default` problem and `x-problem-codes`
-on every operation, security by default, bounded request strings, camelCase properties, no
-personal data in parameter names, the 3.1 subset. `make api-breaking` catches structural breaking
-changes. The reviewer checks what tools can't:
+on every operation, security by default, bounded request strings, kebab-case paths, a
+description on every component, camelCase properties, no personal data in parameter names, the
+3.1 subset (vacuum fails only on errors, so `api/vacuum.yaml` raises each of these to `error`).
+`make api-breaking` catches structural breaking changes. The reviewer checks what tools can't:
 - [ ] The operation and schemas mean what the use case does; names follow the conventions.
 - [ ] Every code the handler can return is in `x-problem-codes` (the contract tests cover the
       paths they exercise; read the use case for the others).

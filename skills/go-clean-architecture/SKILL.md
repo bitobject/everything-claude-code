@@ -28,11 +28,16 @@ Source-code dependencies point inward only. `entity` knows nothing; `usecase` kn
 its own `contract`; adapters know `usecase` and `entity`; nobody but `cmd` knows adapters; another
 module sees only `contract`. Checked mechanically, not by review alone:
 - `go-arch-lint` (`reference/backend/.go-arch-lint.yml`): imports between project packages and
-  vendors, one component per layer per module;
+  vendors, one component per layer per module; `make arch-policy` fails when one of the probed
+  rules is widened (entity/contract → platform, entity → usecase, a module → another module's
+  internals: it adds those imports to a copy of `backend/` and requires go-arch-lint to report each);
+  other widening is caught only by the guard that asks before the file changes, and by review;
 - depguard (`.golangci.yml`, list `inner-layers`): the standard packages `entity` and `usecase`
-  may not use (`net/...`, `database/...`, `os`, `log`), which go-arch-lint always allows;
-- `internal/archtest`: no struct tags in inner layers, `entity.Restore*` only in repositories, a
-  module's SQL touches only its own schema.
+  may not use (`net`, `net/http`, `net/rpc`, `net/smtp`, `database/...`, `os`, `log`), which
+  go-arch-lint always allows;
+- `internal/archtest`: no struct tags in inner layers, `entity.Restore*` only in repositories, no
+  non-test file (`cmd/` included) imports test support, a module's SQL touches only its own
+  schema, and its migrations create and change only schema-qualified objects of that schema.
 
 ## Module profiles
 
@@ -93,7 +98,9 @@ Pick the profile in `/ecc:new-module` and write it, with the reason, in the modu
   context (`fmt.Errorf("create lead: %w", err)`). Business decisions belong in `entity`.
 - Imports: stdlib, `kernel`, own `entity` and own `contract`. No vendors.
 - `usecasetest/`: the in-memory fake of the storage ports and the store contract suite both the
-  fake and `repository/postgres` run (golang-testing skill). Only test files import it.
+  fake and `repository/postgres` run (golang-testing skill). Only test files import it:
+  `internal/archtest` fails any non-test file that does, `cmd/` included (go-arch-lint lets `cmd`
+  import every package).
 
 **repository/postgres** (`reference/backend/internal/leads/repository/postgres/`)
 - Implements the storage ports and asserts them (`var _ usecase.UnitOfWork = (*Store)(nil)`).

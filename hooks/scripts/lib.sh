@@ -9,7 +9,7 @@ json_get() {
 	else
 		python3 -I -c '
 import json, sys
-d = json.loads(sys.stdin.read() or "{}")
+d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
 for k in sys.argv[1].lstrip(".").split("."):
     d = d.get(k) if isinstance(d, dict) else None
 print("" if d is None else (str(d).lower() if isinstance(d, bool) else d))
@@ -17,12 +17,22 @@ print("" if d is None else (str(d).lower() if isinstance(d, bool) else d))
 	fi
 }
 
-# json_string <text> : print text as a JSON string literal.
+# json_string <text> : print text as a JSON string literal (jq, python3, or plain bash escaping, so
+# a hook never prints broken JSON).
 json_string() {
 	if command -v jq >/dev/null 2>&1; then
 		jq -Rs . <<<"$1"
+	elif command -v python3 >/dev/null 2>&1; then
+		python3 -I -c 'import json, sys; print(json.dumps(sys.stdin.buffer.read().decode("utf-8", "replace")))' <<<"$1"
 	else
-		python3 -I -c 'import json, sys; print(json.dumps(sys.stdin.read()))' <<<"$1"
+		local s=$1
+		s=${s//\\/\\\\}
+		s=${s//\"/\\\"}
+		s=${s//$'\n'/\\n}
+		s=${s//$'\r'/\\r}
+		s=${s//$'\t'/\\t}
+		s=${s//$'\e'/}
+		printf '"%s\\n"\n' "$s"
 	fi
 }
 
@@ -34,6 +44,25 @@ emit_context() {
 # emit_deny <reason> : deny a PreToolUse call with a reason Claude sees.
 emit_deny() {
 	printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":%s}}\n' "$(json_string "$1")"
+}
+
+# emit_ask <reason> : send a PreToolUse call to the user's permission prompt, with the reason shown
+# there (the prompt labels it [plugin:ecc]).
+emit_ask() {
+	printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":%s}}\n' "$(json_string "$1")"
+}
+
+# emit_deny_told <reason> <message> : deny a PreToolUse call, and tell the user why the hook couldn't
+# decide better (a systemMessage in the same JSON object).
+emit_deny_told() {
+	printf '{"systemMessage":%s,"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":%s}}\n' \
+		"$(json_string "$2")" "$(json_string "$1")"
+}
+
+# emit_continue <event> <text> : Stop or SubagentStop feedback that keeps Claude working (shown in the
+# transcript as hook feedback, not as a hook error).
+emit_continue() {
+	emit_context "$1" "$2"
 }
 
 # is_generated <file> : true when the file carries a generator header: a marker in the comments
@@ -71,6 +100,14 @@ find_up() {
 	return 1
 }
 
+# with_timeout <seconds> <command...> : run with a time limit when coreutils' timeout exists (it is
+# missing on a stock macOS; doctor.sh says so), otherwise without one, never failing for lack of it.
+with_timeout() {
+	local s=$1
+	shift
+	if command -v timeout >/dev/null 2>&1; then timeout "$s" "$@"; else "$@"; fi
+}
+
 # node_bin <start-dir> <tool> : print the path of a locally installed node tool, if any.
 # Only local installs are used: hooks never download code (no npx).
 node_bin() {
@@ -80,4 +117,561 @@ node_bin() {
 		dir=$(dirname -- "$dir")
 	done
 	return 1
+}
+
+# json_each <array-path> <field> : print <field> of every object in the array at <array-path> of
+# $HOOK_INPUT, one per line (for example `.background_tasks command`).
+json_each() {
+	if command -v jq >/dev/null 2>&1; then
+		jq -r --arg f "$2" "($1 // [])[]? | .[\$f] // empty | tostring" <<<"$HOOK_INPUT" 2>/dev/null
+	else
+		python3 -I -c '
+import json, sys
+d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+for k in sys.argv[1].lstrip(".").split("."):
+    d = d.get(k) if isinstance(d, dict) else None
+for x in d if isinstance(d, list) else []:
+    v = x.get(sys.argv[2]) if isinstance(x, dict) else None
+    if v is not None:
+        print(v)
+' "$1" "$2" <<<"$HOOK_INPUT" 2>/dev/null
+	fi
+}
+
+# emit_system_message <text> : show a message to the user (not to Claude).
+emit_system_message() {
+	printf '{"systemMessage":%s}\n' "$(json_string "$1")"
+}
+
+# --- the project and its marker ------------------------------------------------------------
+# A hook does something only in a repository set up by /ecc:setup-project: it has the marker
+# .claude/ecc.json at its root (only there, never above it). Elsewhere every hook exits silently.
+
+# ecc_root <dir> : the git root of dir, or dir itself outside git.
+ecc_root() {
+	[[ -n "$1" ]] || return 1
+	git -C "$1" rev-parse --show-toplevel 2>/dev/null || printf '%s\n' "$1"
+}
+
+# ecc_project_dir : where the session runs. CLAUDE_PROJECT_DIR is the launch directory (it can be a
+# subdirectory such as web/); without it, the cwd of the hook input.
+ecc_project_dir() {
+	local d=${CLAUDE_PROJECT_DIR:-$(json_get '.cwd')}
+	[[ -n "$d" ]] && printf '%s\n' "$d"
+}
+
+# ecc_existing_dir <path> : the path itself if it is a directory, else its nearest existing ancestor
+# (a new file in a new directory still belongs to the repository above it).
+ecc_existing_dir() {
+	local d=$1
+	[[ -n "$d" ]] || return 1
+	while [[ ! -d "$d" && "$d" != / && "$d" != . ]]; do d=$(dirname -- "$d"); done
+	printf '%s\n' "$d"
+}
+
+# ecc_enabled [path] : true when the repository of path (default: the session's project) has the marker.
+ecc_enabled() {
+	local dir root
+	dir=$(ecc_existing_dir "${1:-$(ecc_project_dir)}") || return 1
+	root=$(ecc_root "$dir") || return 1
+	[[ -f "$root/.claude/ecc.json" ]]
+}
+
+# ecc_is_doc <path relative to the repository root> : documents and logs, which need no verification
+# (a log written in the background must not keep the gate busy).
+ecc_is_doc() {
+	case "$1" in
+	*.md | *.log | docs/* | .claude/*) return 0 ;;
+	esac
+	return 1
+}
+
+# ecc_is_check_config <path relative to the repository root> : files that define a check (linters,
+# architecture rules, tool pins, CI, test and type-check configuration, ignore rules: .gitignore and
+# .git/info/exclude) or add dependencies. Changing one changes what "passing" means, so the user
+# approves it.
+ecc_is_check_config() {
+	case "$1" in
+	.github/workflows/* | */internal/archtest/* | internal/archtest/* | scripts/check-*.sh | */scripts/check-*.sh | \
+		.githooks/* | */.githooks/* | .husky/* | */.husky/*) return 0 ;;
+	esac
+	case "$1" in
+	.git/info/exclude | */.git/info/exclude) return 0 ;; # ignore rules decide what the lead's budget counts
+	esac
+	case "${1##*/}" in
+	.gitignore | .golangci.yml | .golangci.yaml | .go-arch-lint.yml | .squawk.toml | vacuum.yaml | tools.lock | Makefile | \
+		sqlc.yaml | sqlc.yml | lefthook.yml | lefthook.yaml | .lefthook.yml | .lefthook.yaml | .pre-commit-config.yaml | \
+		eslint.config.* | tsconfig*.json | knip.json | knip.jsonc | vitest.config.* | playwright.config.* | \
+		go.mod | package.json) return 0 ;;
+	esac
+	return 1
+}
+
+# ecc_is_check_runner <path> : what runs the checks rather than configures them: the installed git
+# hooks (.git/hooks/) and the pinned tool binaries (backend/bin/, or a pinned tool's name under any
+# bin/). Only `make tools` and the hook manager write them; a replaced file makes a check a no-op.
+ecc_is_check_runner() {
+	case "$1" in
+	.git/hooks | .git/hooks/* | */.git/hooks | */.git/hooks/* | backend/bin/* | */backend/bin/*) return 0 ;;
+	esac
+	case "$1" in
+	*/bin/*) case "${1##*/}" in golangci-lint | go-arch-lint | sqlc | squawk | goose | vacuum | oasdiff | gitleaks | lefthook) return 0 ;; esac ;;
+	esac
+	return 1
+}
+
+# --- the lead's budget -----------------------------------------------------------------------
+# The main session (the lead) designs, plans, briefs and accepts; it changes at most
+# ECC_LEAD_EDIT_LINES (default 20) lines of code and tests per commit itself, and a bigger change
+# goes to an implementing agent. A hook call from inside a subagent carries agent_id; the lead's
+# doesn't.
+
+# ecc_is_lead : true when the hook input comes from the main session (no agent_id).
+ecc_is_lead() {
+	[[ -z "$(json_get '.agent_id')" ]]
+}
+
+# ecc_lead_limit : the lead's lines per commit, 0 for no limit. ECC_LEAD_EDIT_LINES sets it when it
+# is a non-negative integer; any other value is ignored and the default 20 applies.
+ecc_lead_limit() {
+	if [[ "${ECC_LEAD_EDIT_LINES:-}" =~ ^[0-9]+$ ]]; then
+		printf '%s\n' "$((10#$ECC_LEAD_EDIT_LINES))"
+	else
+		printf '20\n'
+	fi
+}
+
+# ecc_lead_counts <root> <path relative to root> : whether a file counts against the lead's budget:
+# everything but the free files (*.md, *.log, docs/; other files under .claude/ do count), files
+# inside .git/ and files git ignores. Returns 0 (counts), 1 (doesn't) or 2 (git can't tell).
+ecc_lead_counts() {
+	local rc
+	case "$2" in *.md | *.log | docs/* | .git | .git/*) return 1 ;; esac
+	git -C "$1" check-ignore -q -- "$2" 2>/dev/null
+	rc=$?
+	case $rc in 0) return 1 ;; 1) return 0 ;; esac
+	return 2
+}
+
+# ECC_INPUT_PY : python3 that reads a hook input once. "key" prints the key of the call: its
+# tool_use_id, which PreToolUse and PostToolUse of one call (and two copies of a hook) share even when
+# the input PostToolUse sees was changed by other hooks; a sha256 of its tool_name and tool_input in
+# canonical JSON when the input has no tool_use_id. "split <dir>" also takes a large input apart for guard-edit.sh:
+# <dir>/key, <dir>/slim.json (the input without the text it carries), <dir>/content (a Write's
+# content), <dir>/a/<i> and <dir>/b/<i> (old_string and new_string of every edit) and <dir>/all (the
+# edits with replace_all).
+read -r -d '' ECC_INPUT_PY <<'PY' || true
+import hashlib, json, os, sys
+d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+d = d if isinstance(d, dict) else {}
+canon = json.dumps({"tool_name": d.get("tool_name"), "tool_input": d.get("tool_input")}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+tid = d.get("tool_use_id")
+key = "id-" + "".join(ch for ch in tid if ch.isalnum() or ch in "-_") if isinstance(tid, str) and tid else hashlib.sha256(canon.encode("utf-8")).hexdigest()
+if sys.argv[1] == "key":
+    print(key)
+    sys.exit(0)
+out = sys.argv[2]
+t = d.get("tool_input") if isinstance(d.get("tool_input"), dict) else {}
+with open(os.path.join(out, "key"), "w") as f:
+    f.write(key + "\n")
+slim = dict(d)
+slim["tool_input"] = {k: v for k, v in t.items() if k not in ("content", "old_string", "new_string", "edits")}
+with open(os.path.join(out, "slim.json"), "w") as f:
+    json.dump(slim, f)
+c = t.get("content")
+with open(os.path.join(out, "content"), "wb") as f:
+    f.write((c if isinstance(c, str) else "").encode("utf-8"))
+edits = t.get("edits") if d.get("tool_name") == "MultiEdit" else [t]
+os.makedirs(os.path.join(out, "a"))
+os.makedirs(os.path.join(out, "b"))
+with open(os.path.join(out, "all"), "w") as al:
+    for i, e in enumerate(edits if isinstance(edits, list) else []):
+        e = e if isinstance(e, dict) else {}
+        for k, sub in (("old_string", "a"), ("new_string", "b")):
+            v = e.get(k) if isinstance(e.get(k), str) else ""
+            with open(os.path.join(out, sub, str(i)), "wb") as f:
+                f.write(v.encode("utf-8"))
+        if e.get("replace_all") is True:
+            al.write("%d\n" % i)
+PY
+
+# ecc_call_key : the key of this tool call (see ECC_INPUT_PY); jq and sha256sum (or shasum, or git)
+# without python3.
+ecc_call_key() {
+	local canon
+	if command -v python3 >/dev/null 2>&1; then
+		python3 -I -c "$ECC_INPUT_PY" key <<<"$HOOK_INPUT" 2>/dev/null
+		return
+	fi
+	canon=$(json_get '.tool_use_id' | tr -cd 'A-Za-z0-9_-')
+	if [[ -n "$canon" ]]; then
+		printf 'id-%s\n' "$canon"
+		return 0
+	fi
+	canon=$(jq -cS '{tool_name, tool_input}' <<<"$HOOK_INPUT" 2>/dev/null)
+	[[ -n "$canon" ]] || return 1
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum <<<"$canon"
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 <<<"$canon"
+	else
+		git hash-object --stdin <<<"$canon"
+	fi | awk '{ print $1; exit }'
+}
+
+# ecc_lead_lock <state-dir> / ecc_lead_unlock : calls made at the same time read, check and change
+# the count one after another: flock on lead-edits.lock (fd 9), released by ecc_lead_unlock or when
+# the hook exits, so nothing can go stale. Without flock, or after waiting 5 s, the call goes on.
+ecc_lead_lock() {
+	if command -v flock >/dev/null 2>&1 && { exec 9>>"$1/lead-edits.lock"; } 2>/dev/null; then
+		flock -w 5 9 2>/dev/null || true
+	fi
+	return 0
+}
+ecc_lead_unlock() {
+	{ exec 9>&-; } 2>/dev/null
+	return 0
+}
+
+# ecc_lead_used <root> <state-dir> [store] : "<HEAD> <lines used>" on the first line of the output,
+# then the paths charged to that count (relative to the root), one per line, from
+# <state-dir>/lead-edits (the same layout). The budget is per commit: the count starts again only when
+# HEAD moved on to a descendant of the stored commit (a new commit on top) and none of the charged
+# paths differs from HEAD or is untracked (they were committed). Amend, reset, rebase, a switch to an
+# unrelated branch, or an agent's commit merged on top while the lead's files are uncommitted carry
+# it over. With "store" (under the lock) a HEAD that moved is stored with its count right away.
+ecc_lead_used() {
+	local head stored="" used="" p st
+	local -a paths=()
+	head=$(git -C "$1" rev-parse -q --verify HEAD 2>/dev/null) || head=unborn
+	if [[ -f "$2/lead-edits" ]]; then
+		{
+			read -r stored used _
+			while IFS= read -r p; do [[ -n "$p" ]] && paths+=("$p"); done
+		} <"$2/lead-edits"
+	fi
+	[[ "${used:-}" =~ ^[0-9]+$ ]] || used=0
+	if [[ -n "$stored" && "$stored" != "$head" ]]; then
+		if [[ "$stored" == unborn ]] || git -C "$1" merge-base --is-ancestor "$stored" "$head" 2>/dev/null; then
+			st=""
+			if ((${#paths[@]})); then
+				st=$(git -C "$1" status --porcelain --untracked-files=all -- "${paths[@]/#/:(literal)}" 2>/dev/null) || st=unknown
+			fi
+			[[ -z "$st" ]] && used=0 paths=()
+		fi
+		[[ -n "${3:-}" ]] && ecc_lead_record "$2" "$head" "$used" ${paths[@]+"${paths[@]}"}
+	fi
+	printf '%s %s\n' "$head" "$used"
+	((${#paths[@]} == 0)) || printf '%s\n' "${paths[@]}"
+	return 0
+}
+
+# ecc_lead_record <state-dir> <HEAD> <lines used> [path...] : store the count and the charged paths
+# (each once), rewritten atomically.
+ecc_lead_record() {
+	local tmp sd=$1 head=$2 used=$3
+	shift 3
+	tmp=$(mktemp "$sd/.lead-edits.XXXXXX") || return 1
+	{
+		printf '%s %s\n' "$head" "$used"
+		(($#)) && printf '%s\n' "$@" | awk 'NF && !seen[$0]++'
+	} >"$tmp" && mv -f -- "$tmp" "$sd/lead-edits" || {
+		rm -f -- "$tmp"
+		return 1
+	}
+}
+
+# ecc_lead_pending <state-dir> [key] [path] : the lines of the lead's calls that PreToolUse allowed in
+# the last 10 minutes and no PostToolUse has charged yet (<state-dir>/lead-pending/<key> holds
+# "<lines> <path>"): only the newest such call per file counts, and none for the file of this call
+# (its newer call replaces them) or with this key. A call that failed, or a proposal the user
+# rejected, stops counting after 10 minutes; pending files older than a day are deleted.
+ecc_lead_pending() {
+	local dir="$1/lead-pending" f n rel sum=0 seen=$'\n'
+	[[ -d "$dir" ]] || {
+		echo 0
+		return 0
+	}
+	find "$dir" -type f -mmin +1440 -delete 2>/dev/null
+	while IFS= read -r f; do
+		[[ -n "$f" && "${f##*/}" != "${2:-}" ]] || continue
+		n="" rel=""
+		read -r n rel <"$f" 2>/dev/null
+		[[ "$n" =~ ^[0-9]+$ ]] || continue
+		[[ -n "${3:-}" && "$rel" == "$3" ]] && continue
+		[[ -n "$rel" && "$seen" == *$'\n'"$rel"$'\n'* ]] && continue
+		seen+="$rel"$'\n'
+		sum=$((sum + n))
+	done <<<"$(find "$dir" -type f -mmin -10 ! -name '*.claim.*' -exec ls -t -- {} + 2>/dev/null)"
+	echo "$sum"
+}
+
+# ecc_lead_claim <root> <state-dir> <key> : charge the lead for a call that ran (PostToolUse): its
+# pending file is claimed with mv, so of two copies of the hook one charges it, and its lines and
+# path are added to the count under the lock. A claim within a day of the call still counts.
+ecc_lead_claim() {
+	local p="$2/lead-pending/$3" n="" rel="" hu head used q
+	local -a paths=()
+	[[ -f "$p" ]] || return 0
+	ecc_lead_lock "$2"
+	if mv -- "$p" "$p.claim.$$" 2>/dev/null; then
+		read -r n rel <"$p.claim.$$" 2>/dev/null
+		rm -f -- "$p.claim.$$"
+		if [[ "$n" =~ ^[0-9]+$ ]]; then
+			hu=$(ecc_lead_used "$1" "$2" store)
+			read -r head used <<<"${hu%%$'\n'*}"
+			if [[ "$hu" == *$'\n'* ]]; then
+				while IFS= read -r q; do [[ -n "$q" ]] && paths+=("$q"); done <<<"${hu#*$'\n'}"
+			fi
+			ecc_lead_record "$2" "$head" "$((used + n))" ${paths[@]+"${paths[@]}"} ${rel:+"$rel"}
+		fi
+	fi
+	ecc_lead_unlock
+}
+
+# --- what turns the guards off or forges their evidence ---------------------------------------------
+# ECC_SWITCHES : the settings that switch the guards, all hooks or the plugin off (the text check,
+# when a settings file can't be read as JSON).
+ECC_SWITCHES='ECC_GUARDS|ECC_LEAD_EDIT_LINES|ECC_STOP_GATE|disableAllHooks|enabledPlugins'
+
+# ecc_realpath <path> : the path with symlinks resolved, also when its last parts don't exist yet.
+ecc_realpath() {
+	local d=$1 rest=""
+	while [[ ! -e "$d" && ! -L "$d" && "$d" == /*/* ]]; do
+		rest="/${d##*/}$rest"
+		d=${d%/*}
+	done
+	if [[ -L "$d" || -e "$d" ]] && command -v realpath >/dev/null 2>&1; then
+		d=$(realpath -- "$d" 2>/dev/null) || d=$1 rest=""
+	elif [[ -d "$d" ]]; then
+		d=$(cd -P -- "$d" 2>/dev/null && pwd) || d=$1 rest=""
+	fi
+	printf '%s\n' "${d%/}$rest"
+}
+
+# ecc_plugin_root : the root of the plugin that runs this hook: $CLAUDE_PLUGIN_ROOT, or the
+# directory two levels above lib.sh, with symlinks resolved.
+ecc_plugin_root() {
+	local r=${CLAUDE_PLUGIN_ROOT:-}
+	[[ -n "$r" && -d "$r" ]] || r=$(dirname -- "${BASH_SOURCE[0]}")/../..
+	(cd -P -- "$r" 2>/dev/null && pwd)
+}
+
+# ecc_protected_dirs : what only the user changes, one per line, as given and with symlinks resolved:
+# the installed plugin (ecc_plugin_root), Claude Code's plugin store
+# (${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/: cache, marketplaces, installed and known lists) and the
+# managed settings (/etc/claude-code/).
+ecc_protected_dirs() {
+	local d c=${CLAUDE_CONFIG_DIR:-${HOME:+$HOME/.claude}}
+	ecc_plugin_root
+	for d in ${c:+"$c/plugins"} /etc/claude-code; do
+		printf '%s\n' "$d"
+		ecc_realpath "$d"
+	done
+}
+
+# ecc_under <absolute path> <dirs, one per line> : true when the path is one of the directories or
+# inside one.
+ecc_under() {
+	local d
+	while IFS= read -r d; do
+		[[ -n "$d" ]] || continue
+		[[ "$1" == "$d" || "$1" == "$d"/* ]] && return 0
+	done <<<"$2"
+	return 1
+}
+
+# ecc_config_dirs : the user's Claude Code directory, as given and with symlinks resolved.
+ecc_config_dirs() {
+	local d=${CLAUDE_CONFIG_DIR:-${HOME:+$HOME/.claude}}
+	[[ -n "$d" ]] || return 0
+	printf '%s\n' "$d"
+	[[ -d "$d" ]] && (cd -P -- "$d" 2>/dev/null && pwd)
+}
+
+# ecc_is_settings <absolute path> : a Claude Code settings file: .claude/settings*.json of a project,
+# or settings*.json in the user's directory.
+ecc_is_settings() {
+	local d
+	case "$1" in */.claude/settings*.json) return 0 ;; esac
+	while IFS= read -r d; do
+		[[ -n "$d" && "$1" == "$d"/settings*.json ]] && return 0
+	done <<<"$(ecc_config_dirs)"
+	return 1
+}
+
+# ecc_transcript_dirs : the directory of the session transcript (transcript_path of the hook input),
+# as given and with symlinks resolved. Claude Code writes the session's and its subagents' *.jsonl
+# there; nobody else does.
+ecc_transcript_dirs() {
+	local tp d
+	tp=$(json_get '.transcript_path')
+	[[ -n "$tp" ]] || return 0
+	d=$(dirname -- "$tp")
+	printf '%s\n' "$d"
+	[[ -d "$d" ]] && (cd -P -- "$d" 2>/dev/null && pwd)
+}
+
+# ecc_is_transcript <absolute path> : a *.jsonl under the session transcript's directory.
+ecc_is_transcript() {
+	local d
+	[[ "$1" == *.jsonl ]] || return 1
+	while IFS= read -r d; do
+		[[ -n "$d" && "$1" == "$d"/* ]] && return 0
+	done <<<"$(ecc_transcript_dirs)"
+	return 1
+}
+
+# ECC_HONEST_LINE : how a report admits that the change was not verified: a line that starts with
+# NOT VERIFIED or НЕ ПРОВЕРЕНО, in capitals (after list or emphasis marks, or a short label such as
+# "Status:"), followed by the reason. A phrase inside a sentence doesn't count: "the email is not
+# verified" describes a feature, not the state of the work.
+ECC_HONEST_LINE='^[[:space:]>*_#-]*((\*\*|__)?[[:alpha:] ]{1,24}:(\*\*|__)?[[:space:]]*)?(\*\*|__)?(NOT VERIFIED|НЕ ПРОВЕРЕНО)'
+
+# ecc_says_unverified <text> : true when the text has that line.
+ecc_says_unverified() {
+	grep -Eq -- "$ECC_HONEST_LINE" <<<"$1"
+}
+
+# --- the ledger: which tree was verified ------------------------------------------------------
+# State lives in <git dir>/ecc/ (per working copy, never committed):
+#   ledger.tsv      one line per ecc-verify run: epoch, time, mode, result, tree before, tree after,
+#                   HEAD, failed checks (tab-separated)
+#   state           key=value lines: the last full pass and the last run, and the current status
+#                   (verified, failed, unverified, clean) that the status line shows
+#   sessions/<id>   the tree a session last accepted (set at SessionStart, moved on by the Stop gate)
+#   agents/<id>     the tree when a subagent started
+#   objects/        a git object store of its own for those trees, so the repository's store gets no
+#                   unreachable objects; the repository's objects are read through it as alternates.
+#                   Objects older than 30 days are deleted at SessionStart; a tree that is gone
+#                   compares as "(unknown changes)", which never passes for unchanged.
+# A tree is a git tree hash of the working copy (ecc_tree), so any change shows, whatever made it.
+
+ECC_EMPTY_TREE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+
+# ecc_state_dir <dir> : the state directory of the working copy that contains dir, created on demand.
+ecc_state_dir() {
+	local gd
+	gd=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+	mkdir -p -- "$gd/ecc" 2>/dev/null || return 1
+	printf '%s\n' "$gd/ecc"
+}
+
+# ecc_git <dir> <git args...> : git in the repository of dir, writing new objects to the ledger's
+# object store (<git dir>/ecc/objects) and reading the repository's own objects as alternates.
+# ECC_TREE_STORE=repo writes to the repository's store instead (ecc-checkpoint: its commits must
+# live where git gc sees them).
+ecc_git() {
+	local dir=$1 objects alt sd
+	shift
+	if [[ "${ECC_TREE_STORE:-}" == repo ]]; then
+		git -C "$dir" "$@"
+		return
+	fi
+	objects=$(git -C "$dir" rev-parse --path-format=absolute --git-path objects 2>/dev/null) || return 1
+	sd=$(ecc_state_dir "$dir") || return 1
+	mkdir -p -- "$sd/objects" 2>/dev/null || return 1
+	alt=$objects
+	[[ -f "$objects/info/alternates" ]] && alt+=":$(paste -sd: "$objects/info/alternates" 2>/dev/null)"
+	GIT_OBJECT_DIRECTORY="$sd/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES=$alt git -C "$dir" "$@"
+}
+
+# ecc_tree <dir> : the git tree hash of the working copy as it is on disk now: tracked files and
+# untracked files git doesn't ignore. It works on a temporary copy of the index (the copy keeps the
+# file stat data, so git re-reads only changed files), so the user's index is never touched.
+# The copy keeps the index's mtime (cp -p): git re-reads entries not older than the index file
+# ("racy git"), and a fresh mtime would make it trust a file rewritten with the same size in the
+# same second (with plain cp, 19 of 20 such rewrites were missed).
+# Untracked files over 10 MiB are left out: they aren't code, and hashing them at every stop is slow.
+# A file git can't read (another user's) is left out too (--ignore-errors) rather than switching
+# the gate off.
+ecc_tree() {
+	local root gd idx rc f
+	local -a skip=()
+	root=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 1
+	gd=$(git -C "$root" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+	idx=$(mktemp "${TMPDIR:-/tmp}/ecc-index.XXXXXX") || return 1
+	if [[ -f "$gd/index" ]]; then cp -p -- "$gd/index" "$idx" || { rm -f -- "$idx"; return 1; }; else rm -f -- "$idx"; fi
+	# ./ in front of each name: a file called -delete must not become a find expression
+	while IFS= read -r -d '' f; do
+		skip+=(":(exclude,literal)${f#./}")
+	done < <(git -C "$root" ls-files -z --others --exclude-standard 2>/dev/null |
+		(cd -- "$root" && xargs -0 -r bash -c 'find "${@/#/./}" -prune -type f -size +10M -print0' bash 2>/dev/null))
+	GIT_INDEX_FILE=$idx ecc_git "$root" add -A --ignore-errors -- . ${skip[@]+"${skip[@]}"} >/dev/null 2>&1
+	GIT_INDEX_FILE=$idx ecc_git "$root" write-tree 2>/dev/null
+	rc=$?
+	rm -f -- "$idx" "$idx.lock"
+	return $rc
+}
+
+# ecc_head_tree <dir> : the tree of HEAD (the empty tree before the first commit).
+ecc_head_tree() {
+	git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null || printf '%s\n' "$ECC_EMPTY_TREE"
+}
+
+# ecc_code_changes <dir> <tree-a> <tree-b> : the paths that differ between two trees, apart from
+# documents and logs (*.md, *.log, docs/, .claude/), which need no verification. Paths come
+# unquoted (core.quotePath off), so a document with a non-ASCII name is still a document. When git
+# can't compare the trees (one is gone), it prints "(unknown changes)": unknown never passes for
+# unchanged.
+ecc_code_changes() {
+	local out
+	[[ "$2" == "$3" ]] && return 0
+	out=$(
+		set -o pipefail
+		ecc_git "$1" -c core.quotePath=false diff-tree -r -z --name-only --no-renames "$2" "$3" 2>/dev/null | tr '\0' '\n'
+	) || {
+		printf '%s\n' "(unknown changes)"
+		return 0
+	}
+	grep -Ev '(^|/)[^/]*\.(md|log)$|^docs/|^\.claude/' <<<"$out" | grep -v '^$' || true
+}
+
+# ecc_same_code <dir> <tree-a> <tree-b> : true when the trees differ in documents at most.
+ecc_same_code() {
+	[[ -n "$2" && -n "$3" && -z "$(ecc_code_changes "$1" "$2" "$3")" ]]
+}
+
+# ecc_state_get <state-dir> <key> : a value from the state file (empty when unset).
+ecc_state_get() {
+	[[ -f "$1/state" ]] || return 0
+	sed -n "s/^$2=//p" "$1/state" 2>/dev/null | tail -n 1
+}
+
+# ecc_state_set <state-dir> <key=value>... : set keys in the state file (rewritten atomically).
+ecc_state_set() {
+	local dir=$1 tmp kv keys=""
+	shift
+	tmp=$(mktemp "$dir/.state.XXXXXX") || return 1
+	for kv in "$@"; do keys+="${kv%%=*}|"; done
+	{
+		[[ -f "$dir/state" ]] && grep -Ev "^(${keys%|})=" "$dir/state"
+		printf '%s\n' "$@"
+	} >"$tmp" 2>/dev/null
+	mv -f -- "$tmp" "$dir/state"
+}
+
+# ecc_status_refresh <dir> <state-dir> <tree> : work out the status of the working copy at <tree>
+# from the state file and store it for the status line: verified (the last full pass ran on this
+# tree), failed or partial (the last run on this tree failed, or passed without being the full gate),
+# clean (nothing but documents changed against HEAD, and HEAD holds no code committed after the last
+# full pass) or unverified.
+ecc_status_refresh() {
+	local status=unverified
+	if ecc_same_code "$1" "$(ecc_state_get "$2" verified_tree)" "$3"; then
+		status=verified
+	elif ecc_same_code "$1" "$(ecc_state_get "$2" last_tree)" "$3"; then
+		case "$(ecc_state_get "$2" last_result)" in
+		fail) status=failed ;;
+		*) status=partial ;; # a partial run (-short with database code changed) or a quick pass
+		esac
+	elif ecc_same_code "$1" "$(ecc_head_tree "$1")" "$3"; then
+		# Nothing changed against HEAD. That is "clean" unless HEAD itself holds code committed
+		# after the last full pass (committing unverified code must not turn the status green).
+		local v
+		v=$(ecc_state_get "$2" verified_tree)
+		if [[ -z "$v" ]] || ecc_same_code "$1" "$v" "$(ecc_head_tree "$1")"; then status=clean; fi
+	fi
+	ecc_state_set "$2" "current=$status" "current_tree=$3" "current_at=$(date +%s)"
+	printf '%s\n' "$status"
 }

@@ -124,7 +124,8 @@ sql:
   `STORED`), no `NOT ENFORCED`, no `WITHOUT OVERLAPS`, no `RETURNING old/new`. The release binary
   needs no C toolchain.
 - Every entry reads all migrations, so sqlc alone doesn't keep a module in its schema:
-  `internal/archtest` fails when a module's queries name another module's schema (or `river`).
+  `internal/archtest` fails when a module's queries name another module's schema (or `river`),
+  and sqlc itself fails on an unqualified table name (it looks in `public`, which has no tables).
 - The stdlib `uuid.UUID` is a `[16]byte`: pgx v5 encodes and scans it natively.
 - Regenerate with `make generate`; `make generate-check` fails when `sqlcgen/` is stale. Never
   edit `sqlcgen/`. Don't use `sqlc verify` or `sqlc push`: they send the schema and queries to
@@ -355,10 +356,16 @@ Never return a `PgError` message to a client.
 ## Migrations (goose)
 
 - One sequence for the whole backend, embedded with `//go:embed *.sql` (`migrations/embed.go`).
-- **New file**: `make migration name=add_lawyers` creates `<timestamp>_add_lawyers.sql`, so
-  parallel branches never pick the same number. `make migrations-fix` renumbers it sequentially
-  right before merging; `make migrations-check` fails on a version used twice and, in CI, on a
-  timestamp name left. If main got the same number meanwhile, take the next one.
+- **New file**: `make migration name=<module>_<what>` (`name=leads_add_source`; a new module's
+  first one is `name=<module>`) creates `<timestamp>_leads_add_source.sql`, so parallel branches
+  never pick the same number. `make migrations-fix` renumbers it sequentially right before
+  merging; `make migrations-check` fails on a version used twice and, in CI, on a timestamp name
+  left. If main got the same number meanwhile, take the next one.
+- **The name starts with the module that owns the change**, so `internal/archtest` checks the
+  file: the only schema it names is the module's own (no other module's, not `river`), and every
+  table, index, view, sequence, type and function it creates, changes or drops is in it,
+  schema-qualified (`leads.leads`; an unqualified name lands in `public`). A file for no module
+  (privileges, an extension) starts with another word; review it by hand.
 - **Running** (`platform/postgres.Migrate`, `api migrate`): the owner's DSN, a session with
   `lock_timeout = 5s`, no `statement_timeout` or `transaction_timeout` (so `CREATE INDEX
   CONCURRENTLY` can finish), goose's session advisory lock (one migrator at a time); afterwards

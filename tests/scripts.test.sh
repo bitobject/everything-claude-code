@@ -1,0 +1,432 @@
+#!/usr/bin/env bash
+# Tests for the scripts in bin/. Run: bash tests/scripts.test.sh
+# No model calls, no network: throwaway plans, git repositories and Go modules in a temporary
+# directory; ecc-checkpoint's quick check runs a fake ecc-verify from a temporary copy of bin/.
+set -u
+ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
+B="$ROOT/bin"
+TMP=$(cd -- "$(mktemp -d)" && pwd -P)
+trap 'rm -rf -- "$TMP"' EXIT
+pass=0 fail=0
+unset CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT
+# No user or system git config: the scripts must not depend on an identity or on settings.
+export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
+: >"$GIT_CONFIG_GLOBAL"
+
+check() { # check <name> <condition-exit-code> [details]
+	if [[ "$2" == 0 ]]; then pass=$((pass + 1)); echo "ok   $1"; else fail=$((fail + 1)); echo "FAIL $1${3:+: $3}"; fi
+}
+run() { # run <command...> : stdout and stderr in $out, the exit code in $rc
+	out=$("$@" 2>&1)
+	rc=$?
+}
+gitc() { git -c user.name=t -c user.email=t@t "$@"; }
+
+# --- ecc-plan ----------------------------------------------------------------------------------
+P="$TMP/plans"
+mkdir -p "$P"
+# A plan in the template's shape. The line numbers matter: the variants below edit single lines.
+cat >"$P/good.md" <<'EOF'
+<!-- An HTML comment doesn't count: ## Steps
+- [ ] 7. not a step -->
+# Plan: assign a lead
+
+Status: draft
+Request: assign a new lead to a lawyer
+Touches: leads (entity, usecase, storage), the cabinet · ADRs: none
+
+## Goal
+A lawyer can take a new lead.
+
+## Acceptance criteria
+Assigning:
+- AC1. A new lead can be assigned. Test: usecase + httpapi.
+- AC2. Assigning a lead that isn't new is a conflict;
+  nothing changes. Test: entity + httpapi.
+- AC3. The assignment is stored. Test: repository.
+- AC4. The cabinet shows the lawyer. Test: web.
+
+## Scope
+- In: assigning a new lead.
+- Out: reassigning (a later plan).
+
+## Open questions
+- [ ] 1. A checklist item outside Steps is not a step.
+
+## Decisions
+- D1. Only a new lead can be assigned. — the user, 2026-11-14.
+
+## Steps
+- [ ] 1. Entity + use case — Lead.Assign, AssignLead. Test: lead_test.go and the use case on
+  the fake store (`go test ./internal/leads/...`).
+  Covers: AC1, AC2 (rules).
+- [ ] 2. Storage — UpdateLead. Test: the store contract suite on PostgreSQL. Covers: AC1–AC3.
+  Note: AC4 comes last.
+- [x] 3. Web — the cabinet action. Test: Vitest.
+Covers: AC4.
+
+```text
+- [ ] 9. a code block is not a step
+## Risks
+```
+
+## Risks
+- R1. None known.
+EOF
+variant() { # variant <name> <sed args...> : a copy of good.md with the edits, path on stdout
+	local n=$1
+	shift
+	sed "$@" "$P/good.md" >"$P/$n.md"
+	printf '%s\n' "$P/$n.md"
+}
+problem() { # problem <file> <line> <text> : check fails (exit 1) and reports the text at that line
+	run "$B/ecc-plan" check "$1"
+	[[ $rc == 1 ]] && grep -qF -- "$1:$2: $3" <<<"$out"
+}
+passes() { # passes <file> : check exits 0
+	run "$B/ecc-plan" check "$1"
+	[[ $rc == 0 && "$out" == *"is well-formed"* ]]
+}
+
+passes "$P/good.md"; check "plan check: a plan in the template's shape passes (comments and code blocks don't count)" $? "$out"
+[[ "$out" == *"Status: draft; 4 criteria; 3 steps, 1 ticked"* ]]; check "plan check: reports status and counts" $? "$out"
+
+# The template itself, with its placeholder step 2 completed, passes; every section it has is required.
+T="$ROOT/examples/docs/plans/TEMPLATE.md"
+sed 's/^- \[ \] 2\. <…>$/- [ ] 2. <…> Test: <…>. Covers: AC2./' "$T" >"$P/template.md"
+passes "$P/template.md"; check "plan check: TEMPLATE.md (step 2 filled in) passes" $? "$out"
+run "$B/ecc-plan" check "$T"
+[[ $rc == 1 && $(grep -c "^$T:" <<<"$out") == 3 && "$out" == *"step 2 has no 'Test:'"*"step 2 has no 'Covers:'"* && "$out" == *"AC2 is not covered"* ]]
+check "plan check: TEMPLATE.md as is fails only on its placeholder step 2" $? "$out"
+sections=$(sed -n 's/^## //p' "$T")
+[[ $(wc -l <<<"$sections") == 7 ]]; check "plan check: TEMPLATE.md has the 7 sections the checker knows" $? "$sections"
+while IFS= read -r s; do
+	grep -vxF "## $s" "$P/good.md" >"$P/no-section.md"
+	problem "$P/no-section.md" 1 "no section '## $s'"; check "plan check: requires the template's section '## $s'" $? "$out"
+done <<<"$sections"
+f=$(variant twice -e '20a ## Scope')
+problem "$f" 21 "section '## Scope' appears twice (first at line 20)"; check "plan check: a section twice" $? "$out"
+
+# Title and header lines.
+f=$(variant notitle -e 3d)
+problem "$f" 1 "no title"; check "plan check: no title" $? "$out"
+f=$(variant badtitle -e '3s/.*/# Assign a lead/')
+problem "$f" 3 "the title must be '# Plan: <what changes>'"; check "plan check: a title without 'Plan:'" $? "$out"
+f=$(variant norequest -e 6d)
+problem "$f" 1 "no 'Request:' line"; check "plan check: no Request line" $? "$out"
+f=$(variant notouches -e 7d)
+problem "$f" 1 "no 'Touches:' line"; check "plan check: no Touches line" $? "$out"
+
+# The Status line and its lifecycle.
+f=$(variant nostatus -e 5d)
+problem "$f" 1 "no 'Status:' line"; check "plan check: no Status line" $? "$out"
+f=$(variant twostatus -e '5a Status: draft')
+problem "$f" 6 "a second 'Status:' line (the first is at line 5)"; check "plan check: two Status lines" $? "$out"
+f=$(variant unknown -e '5s/.*/Status: wip/')
+problem "$f" 5 "unknown status 'wip'"; check "plan check: an unknown status" $? "$out"
+f=$(variant nodate -e '5s/.*/Status: approved/')
+problem "$f" 5 "'Status: approved' needs a date: 'Status: approved YYYY-MM-DD'"; check "plan check: approved without a date" $? "$out"
+f=$(variant baddate -e '5s/.*/Status: done 2026-02-30/')
+problem "$f" 5 "'2026-02-30' in the Status line is not a date"; check "plan check: a date that doesn't exist" $? "$out"
+f=$(variant extra -e '5s/.*/Status: approved 2026-11-14 (by the user)/')
+problem "$f" 5 "unexpected text after 'Status: approved 2026-11-14'"; check "plan check: text after the date" $? "$out"
+f=$(variant noreason -e '5s/.*/Status: abandoned 2026-11-14/')
+problem "$f" 5 "'Status: abandoned 2026-11-14' needs the reason after the date"; check "plan check: abandoned without a reason" $? "$out"
+for st in "approved 2026-11-14" "done 2024-02-29" "abandoned 2026-11-14 — superseded by another plan"; do
+	f=$(variant lifecycle -e "5s/.*/Status: $st/")
+	passes "$f"; check "plan check: 'Status: $st' is valid" $? "$out"
+done
+
+# Acceptance criteria.
+f=$(variant noid -e '18s/.*/- The cabinet shows the lawyer. Test: web./')
+problem "$f" 18 "a criterion needs an id: '- AC<n>. ...'"; check "plan check: a criterion without an id" $? "$out"
+grep -qF "$f:37: step 3: 'Covers:' names AC4, which is not a criterion" <<<"$out"; check "plan check: Covers names a criterion that doesn't exist" $? "$out"
+f=$(variant dupid -e '17s/AC3/AC2/')
+problem "$f" 17 "AC2 is defined twice (first at line 15)"; check "plan check: a criterion id twice" $? "$out"
+grep -qF "$f:34: step 2: 'Covers:' AC1–AC3 includes criteria that don't exist: AC3" <<<"$out"; check "plan check: a range over a missing criterion" $? "$out"
+f=$(variant uncovered -e 37d)
+problem "$f" 18 "AC4 is not covered by any step"; check "plan check: an uncovered criterion (a mention after the Covers sentence doesn't count)" $? "$out"
+grep -qF "$f:36: step 3 has no 'Covers:'" <<<"$out"; check "plan check: a step without Covers" $? "$out"
+
+# Steps.
+f=$(variant nonumber -e '36s/\[x\] 3\. /[x] /')
+problem "$f" 36 "a step needs a number"; check "plan check: a step without a number" $? "$out"
+f=$(variant nobox -e '36s/- \[x\] 3\./- 3./')
+problem "$f" 36 "a step needs a checkbox and a number"; check "plan check: a step without a checkbox" $? "$out"
+f=$(variant dupstep -e '36s/3\./2./')
+problem "$f" 36 "step 2 appears twice (first at line 34)"; check "plan check: a step number twice" $? "$out"
+f=$(variant notest -e '36s/ Test: Vitest\.//')
+problem "$f" 36 "step 3 has no 'Test:'"; check "plan check: a step without Test" $? "$out"
+f=$(variant nocovers -e '37s/.*/Covers: everything./')
+problem "$f" 37 "step 3: 'Covers:' names no criterion (AC<n>)"; check "plan check: Covers without a criterion" $? "$out"
+f=$(variant toofar -e '34s/AC1–AC3/AC1–AC6/')
+problem "$f" 34 "step 2: 'Covers:' AC1–AC6 includes criteria that don't exist: AC5–AC6"; check "plan check: a range past the last criterion" $? "$out"
+f=$(variant backwards -e '34s/AC1–AC3/AC3–AC1/')
+problem "$f" 34 "step 2: the range AC3–AC1 runs backwards"; check "plan check: a backwards range" $? "$out"
+
+# Ranges and sentences: AC3 is covered only through step 2's range, AC2 (in the last variant) only
+# after a parenthesis with a period in it.
+for r in "AC1-AC3" "AC1 – AC3" "AC1 - AC3"; do
+	f=$(variant range -e "34s/AC1–AC3/$r/")
+	passes "$f"; check "plan check: the range '$r' covers AC2 and AC3" $? "$out"
+done
+f=$(variant paren -e '33s/.*/  Covers: AC1 (i.e. the rules), AC2./' -e '34s/AC1–AC3/AC1, AC3/')
+passes "$f"; check "plan check: a period inside parentheses doesn't end Covers" $? "$out"
+
+# Usage and missing files.
+run "$B/ecc-plan" check "$P/missing.md"
+[[ $rc == 1 && "$out" == *"no such file"* ]]; check "plan check: a missing file exits 1" $? "$out"
+for args in "" "frob" "check" "check a b" "approve" "tick $P/good.md" "tick $P/good.md x" "tick $P/good.md 1 2"; do
+	# shellcheck disable=SC2086 # split on purpose
+	run "$B/ecc-plan" $args
+	[[ $rc == 2 && "$out" == *"usage: ecc-plan"* ]]; check "plan: usage for '$args' (exit 2)" $? "$out"
+done
+run "$B/ecc-plan" --help
+[[ $rc == 0 && "$out" == "usage: ecc-plan"* ]]; check "plan: --help" $? "$out"
+
+# approve: only a draft, only the Status line, mode and line endings kept.
+cp "$P/good.md" "$P/a.md" && chmod 640 "$P/a.md"
+run "$B/ecc-plan" approve "$P/a.md"
+[[ $rc == 0 && "$(sed -n 5p "$P/a.md")" == "Status: approved $(date +%F)" ]]; check "plan approve: draft -> approved <today>" $? "$out"
+diff <(sed 5d "$P/good.md") <(sed 5d "$P/a.md") >/dev/null; check "plan approve: changes only the Status line" $?
+[[ $(stat -c %a "$P/a.md") == 640 ]]; check "plan approve: keeps the file mode" $? "$(stat -c %a "$P/a.md")"
+cp "$P/a.md" "$P/a.before"
+run "$B/ecc-plan" approve "$P/a.md"
+[[ $rc == 1 && "$out" == *"only a draft can be approved"* ]] && cmp -s "$P/a.md" "$P/a.before"
+check "plan approve: refuses an approved plan and leaves it alone" $? "$out"
+for st in "done 2026-11-14" "abandoned 2026-11-14 — not needed" "wip"; do
+	f=$(variant refuse -e "5s/.*/Status: $st/")
+	run "$B/ecc-plan" approve "$f"
+	[[ $rc == 1 && "$(sed -n 5p "$f")" == "Status: $st" ]]; check "plan approve: refuses 'Status: $st'" $? "$out"
+done
+run "$B/ecc-plan" approve "$P/nostatus.md"
+[[ $rc == 1 && "$out" == *"no 'Status:' line"* ]]; check "plan approve: refuses a plan without a Status line" $? "$out"
+sed 's/$/\r/' "$P/good.md" >"$P/crlf.md"
+run "$B/ecc-plan" approve "$P/crlf.md"
+[[ $rc == 0 && "$(sed -n 5p "$P/crlf.md")" == "Status: approved $(date +%F)"$'\r' ]]; check "plan approve: keeps CRLF line endings" $? "$out"
+
+# tick: exactly one step, only under ## Steps.
+cp "$P/good.md" "$P/t.md"
+run "$B/ecc-plan" tick "$P/t.md" 2
+[[ $rc == 0 && "$(sed -n 34p "$P/t.md")" == "- [x] 2. Storage"* ]]; check "plan tick: ticks step 2" $? "$out"
+diff <(sed 34d "$P/good.md") <(sed 34d "$P/t.md") >/dev/null; check "plan tick: changes only that line" $?
+run "$B/ecc-plan" tick "$P/t.md" 2
+[[ $rc == 1 && "$out" == *"step 2 in $P/t.md is already ticked (line 34)"* ]]; check "plan tick: refuses a ticked step" $? "$out"
+run "$B/ecc-plan" tick "$P/t.md" 3
+[[ $rc == 1 && "$out" == *"already ticked (line 36)"* ]]; check "plan tick: refuses a step that was ticked by hand" $? "$out"
+run "$B/ecc-plan" tick "$P/t.md" 1
+[[ $rc == 0 && "$(sed -n 31p "$P/t.md")" == "- [x] 1. "* && "$(sed -n 25p "$P/t.md")" == "- [ ] 1. "* ]]
+check "plan tick: a numbered checkbox outside ## Steps is not the step" $? "$out"
+for n in 7 9; do
+	run "$B/ecc-plan" tick "$P/t.md" "$n"
+	[[ $rc == 1 && "$out" == *"has no step $n under '## Steps' (steps: 1, 2, 3)"* ]]; check "plan tick: refuses step $n (in a comment or a code block)" $? "$out"
+done
+run "$B/ecc-plan" tick "$P/dupstep.md" 2
+[[ $rc == 1 && "$out" == *"step 2 appears more than once"* ]]; check "plan tick: refuses a step number that appears twice" $? "$out"
+
+# --- ecc-checkpoint ----------------------------------------------------------------------------
+C="$B/ecc-checkpoint"
+for args in "" "frob" "create" "verify" "create a/b" "create a..b" "create x.lock" "create x y" "create x --bogus" "list x" "clear x" "verify x --force" "list --skip-check"; do
+	# shellcheck disable=SC2086 # split on purpose
+	run "$C" $args
+	[[ $rc == 2 && "$out" == *"usage: ecc-checkpoint"* ]]; check "checkpoint: usage for '$args' (exit 2)" $? "$out"
+done
+mkdir -p "$TMP/nogit"
+out=$(cd "$TMP/nogit" && "$C" list 2>&1)
+rc=$?
+[[ $rc == 1 && "$out" == *"not inside a git working copy"* ]]; check "checkpoint: outside git exits 1" $? "$out"
+
+# A repository without commits.
+r0="$TMP/cp0"
+git init -q -b main "$r0" && printf 'one\n' >"$r0/a.txt"
+out=$(cd "$r0" && "$C" list 2>&1)
+[[ "$out" == "no checkpoints"* ]]; check "checkpoint list: none yet" $? "$out"
+out=$(cd "$r0" && "$C" create c0 --skip-check 2>&1)
+rc=$?
+[[ $rc == 0 && "$(git -C "$r0" show refs/ecc/checkpoints/c0:a.txt 2>&1)" == one ]]; check "checkpoint create: works before the first commit" $? "$out"
+! git -C "$r0" rev-parse -q --verify 'refs/ecc/checkpoints/c0^' >/dev/null && ! git -C "$r0" rev-parse -q --verify HEAD >/dev/null && [[ ! -e "$r0/.git/index" ]]
+check "checkpoint create: no parent, HEAD still unborn, no index written" $?
+[[ "$(tail -n 1 "$r0/.git/ecc/checkpoints.log" | cut -f3,5)" == "c0"$'\t'"-" ]]; check "checkpoint create: logs '-' for HEAD before the first commit" $? "$(cat "$r0/.git/ecc/checkpoints.log")"
+out=$(cd "$r0" && "$C" verify c0 --skip-check 2>&1)
+rc=$?
+[[ $rc == 0 && "$out" == *"made on no commit; HEAD is none"*"no changes since the checkpoint"* ]]; check "checkpoint verify: a checkpoint from before the first commit" $? "$out"
+git -C "$r0" config user.useConfigOnly true # no identity, and git may not guess one
+out=$(cd "$r0" && "$C" create c00 --skip-check 2>&1)
+rc=$?
+[[ $rc == 0 && "$(git -C "$r0" log -1 --format=%an refs/ecc/checkpoints/c00 2>&1)" == ecc-checkpoint ]]; check "checkpoint create: works without a git identity" $? "$out"
+
+# A repository with history, local changes, a new file and an ignored one.
+r="$TMP/cp"
+mkdir -p "$r/sub"
+git init -q -b main "$r"
+printf 'base\n' >"$r/a.txt" && printf '*.log\n' >"$r/.gitignore" && printf 'kept\n' >"$r/sub/s.txt"
+gitc -C "$r" add -A && gitc -C "$r" commit -q -m base
+printf 'changed\n' >"$r/a.txt" && printf 'new\n' >"$r/n.txt" && printf 'noise\n' >"$r/x.log"
+gitc -C "$r" add n.txt
+head0=$(git -C "$r" rev-parse HEAD) status0=$(git -C "$r" status --porcelain) stage0=$(git -C "$r" ls-files -s)
+out=$(cd "$r/sub" && "$C" create c1 --skip-check 2>&1)
+rc=$?
+c1=$(git -C "$r" rev-parse -q --verify refs/ecc/checkpoints/c1)
+[[ $rc == 0 && -n "$c1" && "$out" == *"check: not run (--skip-check)"* ]]; check "checkpoint create: stores refs/ecc/checkpoints/<name>" $? "$out"
+[[ "$(git -C "$r" show "$c1:a.txt")" == changed && "$(git -C "$r" show "$c1:n.txt")" == new && "$(git -C "$r" show "$c1:sub/s.txt")" == kept ]] &&
+	! git -C "$r" cat-file -e "$c1:x.log" 2>/dev/null
+check "checkpoint create: the commit holds the working copy (changes, new files; not ignored ones)" $? "$(git -C "$r" ls-tree -r --name-only "$c1" | tr '\n' ' ')"
+[[ "$(git -C "$r" rev-parse "$c1^")" == "$head0" ]]; check "checkpoint create: its parent is HEAD" $?
+[[ "$(git -C "$r" rev-parse HEAD)" == "$head0" && "$(git -C "$r" status --porcelain)" == "$status0" && "$(git -C "$r" ls-files -s)" == "$stage0" ]]
+check "checkpoint create: branch, index and files unchanged" $? "$(git -C "$r" status --porcelain)"
+IFS=$'\t' read -r e iso n c h <<<"$(tail -n 1 "$r/.git/ecc/checkpoints.log")"
+[[ "$e" =~ ^[0-9]+$ && "$iso" == 20*T* && "$n" == c1 && "$c" == "$c1" && "$h" == "$head0" ]]; check "checkpoint create: logs epoch, ISO time, name, commit, HEAD" $? "$e|$iso|$n|$c|$h"
+out=$(cd "$r" && "$C" create c1 --skip-check 2>&1)
+rc=$?
+[[ $rc == 1 && "$out" == *"exists"*"--force"* && "$(git -C "$r" rev-parse refs/ecc/checkpoints/c1)" == "$c1" ]]; check "checkpoint create: refuses to replace a checkpoint" $? "$out"
+# an older checkpoint for list: made now, dated earlier than c1
+GIT_COMMITTER_DATE=2026-01-01T00:00:00 bash -c 'cd "$1" && "$2" create c0 --skip-check' _ "$r" "$C" >/dev/null 2>&1
+
+printf 'later\n' >"$r/a.txt"
+out=$(cd "$r" && "$C" verify c1 --skip-check 2>&1)
+rc=$?
+[[ $rc == 0 && "$out" == *"a.txt | 2"* && "$out" == *"1 file changed"* && "$out" == *"check: not run (--skip-check)"* ]]; check "checkpoint verify: git diff --stat to the working copy" $? "$out"
+out=$(cd "$r" && "$C" create c1 --skip-check --force 2>&1)
+rc=$?
+c1b=$(git -C "$r" rev-parse refs/ecc/checkpoints/c1)
+[[ $rc == 0 && "$c1b" != "$c1" && "$(git -C "$r" show "$c1b:a.txt")" == later && $(grep -c $'\tc1\t' "$r/.git/ecc/checkpoints.log") == 2 ]]
+check "checkpoint create --force: replaces it and logs again" $? "$out"
+out=$(cd "$r" && "$C" verify c1 --skip-check 2>&1)
+[[ "$out" == *"no changes since the checkpoint"* ]]; check "checkpoint verify: no changes" $? "$out"
+out=$(cd "$r" && "$C" verify nope 2>&1)
+rc=$?
+[[ $rc == 1 && "$out" == *"no checkpoint 'nope'"* ]]; check "checkpoint verify: a missing checkpoint exits 1" $? "$out"
+
+out=$(cd "$r" && "$C" list 2>&1)
+[[ $(awk '$1 == "c0" { print $NF }' <<<"$out") == changed && $(awk '$1 == "c1" { print $NF }' <<<"$out") == same &&
+	$(sed -n 2p <<<"$out" | awk '{ print $1 }') == c0 && "$out" == *"${c1b:0:7}"* ]]
+check "checkpoint list: oldest first, short sha, same or changed against the working copy" $? "$out"
+
+# clear keeps the newest 5.
+k="$TMP/cpk"
+git init -q -b main "$k" && printf 'x\n' >"$k/f"
+for i in 1 2 3 4 5 6 7; do
+	GIT_COMMITTER_DATE="2026-01-0${i}T00:00:00" bash -c 'cd "$1" && "$2" create "k$3" --skip-check' _ "$k" "$C" "$i" >/dev/null 2>&1
+done
+out=$(cd "$k" && "$C" clear 2>&1)
+rc=$?
+left=$(git -C "$k" for-each-ref --format='%(refname:lstrip=3)' refs/ecc/checkpoints/ | sort | tr '\n' ' ')
+[[ $rc == 0 && "$left" == "k3 k4 k5 k6 k7 " && "$out" == *"deleted k1"*"deleted k2"* ]]; check "checkpoint clear: keeps the newest 5" $? "$left / $out"
+out=$(cd "$k" && "$C" clear 2>&1)
+[[ "$out" == "nothing to clear"* ]]; check "checkpoint clear: nothing left to clear" $? "$out"
+
+# The quick check, through a copy of the plugin with a fake ecc-verify.
+fake="$TMP/plugin"
+mkdir -p "$fake/bin" "$fake/hooks/scripts"
+cp "$C" "$fake/bin/" && cp "$ROOT/hooks/scripts/lib.sh" "$fake/hooks/scripts/"
+FC="$fake/bin/ecc-checkpoint"
+out=$(cd "$r" && "$FC" create v0 2>&1)
+rc=$?
+[[ $rc == 1 && "$out" == *"ecc-verify is missing"*"--skip-check"* ]] && ! git -C "$r" rev-parse -q --verify refs/ecc/checkpoints/v0 >/dev/null
+check "checkpoint create: aborts without ecc-verify" $? "$out"
+printf '#!/usr/bin/env bash\necho "$PWD $*" >>"%s/verify.calls"\nexit "${FAKE_VERIFY_RC:-0}"\n' "$TMP" >"$fake/bin/ecc-verify"
+chmod +x "$fake/bin/ecc-verify"
+out=$(cd "$r/sub" && FAKE_VERIFY_RC=1 "$FC" create v1 2>&1)
+rc=$?
+[[ $rc == 1 && "$out" == *"did not pass (ecc-verify quick exited 1)"* ]] && ! git -C "$r" rev-parse -q --verify refs/ecc/checkpoints/v1 >/dev/null
+check "checkpoint create: aborts when the quick check fails" $? "$out"
+[[ "$(tail -n 1 "$TMP/verify.calls")" == "$r quick" ]]; check "checkpoint create: runs 'ecc-verify quick' from the repository root" $? "$(cat "$TMP/verify.calls")"
+out=$(cd "$r" && "$FC" create v1 2>&1)
+rc=$?
+[[ $rc == 0 && "$out" == *"check: pass (ecc-verify quick)"* ]] && git -C "$r" rev-parse -q --verify refs/ecc/checkpoints/v1 >/dev/null
+check "checkpoint create: creates it after a passing check" $? "$out"
+out=$(cd "$r" && FAKE_VERIFY_RC=3 "$FC" verify v1 2>&1)
+rc=$?
+[[ $rc == 1 && "$out" == *"no changes since the checkpoint"*"did not pass (ecc-verify quick exited 3)"* ]]; check "checkpoint verify: a quick check that doesn't pass exits 1" $? "$out"
+out=$(cd "$r" && "$FC" verify v1 2>&1)
+rc=$?
+[[ $rc == 0 && "$out" == *"check: pass (ecc-verify quick)"* ]]; check "checkpoint verify: reports a passing check" $? "$out"
+calls=$(wc -l <"$TMP/verify.calls")
+out=$(cd "$r" && "$FC" verify v1 --skip-check 2>&1)
+[[ "$out" == *"check: not run (--skip-check)"* && $(wc -l <"$TMP/verify.calls") == "$calls" ]]; check "checkpoint verify --skip-check: doesn't run the check" $? "$out"
+
+# --- ecc-go-triage -----------------------------------------------------------------------------
+G="$B/ecc-go-triage"
+run "$G" a b
+[[ $rc == 2 && "$out" == *"usage: ecc-go-triage"* ]]; check "go-triage: usage for two arguments (exit 2)" $? "$out"
+run "$G" --help
+[[ $rc == 0 && "$out" == "usage: ecc-go-triage"* ]]; check "go-triage: --help" $? "$out"
+run "$G" "$TMP/nogit"
+[[ $rc == 2 && "$out" == *"has no go.mod"* ]]; check "go-triage: a directory without go.mod exits 2" $? "$out"
+run "$G" "$TMP/does-not-exist"
+[[ $rc == 2 && "$out" == *"no such directory"* ]]; check "go-triage: a missing directory exits 2" $? "$out"
+
+if command -v go >/dev/null 2>&1; then
+	export GOTOOLCHAIN=local GOPROXY=off GOFLAGS= GOWORK=off
+	m="$TMP/gm/backend"
+	mkdir -p "$m"
+	printf 'module example.com/m\n\ngo 1.27\n' >"$m/go.mod"
+	printf 'package m\n\nfunc F() int { return 1 }\n' >"$m/m.go"
+	want=$'ok build\nok vet\nok test-compile\nskip arch (not installed: make tools)\nskip lint (not installed: make tools)'
+	out=$(cd "$TMP/gm" && "$G" 2>&1)
+	rc=$?
+	[[ $rc == 0 && "$out" == "$want" ]]; check "go-triage: a clean module passes every stage; backend/ by default; missing linters skipped" $? "$out"
+
+	printf 'package m\n\nfunc G() int { return "s" }\n' >"$m/bad.go"
+	out=$(cd "$TMP/gm" && "$G" 2>&1)
+	rc=$?
+	[[ $rc == 1 && "$out" == "FAIL build (go build ./... in backend, exit 1)"* && "$out" == *"bad.go:3:"* && "$out" != *"ok vet"* ]]
+	check "go-triage: a compile error stops at build" $? "$out"
+	rm "$m/bad.go"
+
+	printf 'package m\n\nimport "fmt"\n\nfunc H() { fmt.Printf("%%d\\n", "s") }\n' >"$m/vet.go"
+	run "$G" "$m"
+	[[ $rc == 1 && "$out" == $'ok build\nFAIL vet ('* && "$out" == *"wrong type"* && "$out" != *test-compile* ]]; check "go-triage: a vet finding stops at vet" $? "$out"
+	rm "$m/vet.go"
+
+	printf 'package m\n\nimport "testing"\n\nfunc helper() int\n\nfunc TestF(t *testing.T) { _ = helper() }\n' >"$m/m_test.go"
+	run "$G" "$m"
+	[[ $rc == 1 && "$out" == $'ok build\nok vet\nFAIL test-compile ('* && "$out" == *"missing function body"* ]]; check "go-triage: a test that doesn't compile stops at test-compile" $? "$out"
+	rm "$m/m_test.go"
+
+	# The pinned linters, faked: each logs its directory and arguments; lint prints LINT_LINES lines.
+	mkdir -p "$m/bin"
+	printf '#!/usr/bin/env bash\necho "$PWD $*" >>"%s/arch.calls"\nexit "${FAKE_ARCH_RC:-0}"\n' "$TMP" >"$m/bin/go-arch-lint"
+	printf '#!/usr/bin/env bash\necho "$*" >>"%s/lint.calls"\nseq 1 "${LINT_LINES:-0}"\nexit "${FAKE_LINT_RC:-0}"\n' "$TMP" >"$m/bin/golangci-lint"
+	chmod +x "$m/bin/go-arch-lint" "$m/bin/golangci-lint"
+	out=$(cd "$m" && "$G" 2>&1)
+	rc=$?
+	[[ $rc == 0 && "$out" == $'ok build\nok vet\nok test-compile\nok arch\nok lint' ]]; check "go-triage: runs bin/go-arch-lint and bin/golangci-lint; '.' when it is the module" $? "$out"
+	[[ "$(tail -n 1 "$TMP/arch.calls")" == "$m check" && "$(tail -n 1 "$TMP/lint.calls")" == "run ./..." ]]; check "go-triage: 'go-arch-lint check' and 'golangci-lint run ./...' in the module" $? "$(cat "$TMP/arch.calls" "$TMP/lint.calls")"
+	out=$(LINT_FLAGS="--concurrency=1 --timeout=5m" "$G" "$m" 2>&1)
+	[[ "$(tail -n 1 "$TMP/lint.calls")" == "run --concurrency=1 --timeout=5m ./..." ]]; check "go-triage: passes LINT_FLAGS to golangci-lint" $? "$(tail -n 1 "$TMP/lint.calls")"
+	out=$(LINT_LINES=60 FAKE_LINT_RC=1 "$G" "$m" 2>&1)
+	rc=$?
+	[[ $rc == 1 && "$out" == *$'ok arch\nFAIL lint (bin/golangci-lint run ./... in '*", exit 1)"$'\n1\n'* && "$out" == *$'\n50\n... 10 more lines' ]]
+	check "go-triage: a failing stage prints its first 50 lines" $? "$out"
+	lints=$(wc -l <"$TMP/lint.calls")
+	out=$(FAKE_ARCH_RC=1 "$G" "$m" 2>&1)
+	rc=$?
+	[[ $rc == 1 && "$out" == *"FAIL arch"* && $(wc -l <"$TMP/lint.calls") == "$lints" ]]; check "go-triage: stops at arch, lint doesn't run" $? "$out"
+else
+	echo "skip go-triage module cases: go not installed"
+fi
+
+# --- the commands and agents call the scripts ----------------------------------------------------
+grep -qF '${CLAUDE_PLUGIN_ROOT}/bin/ecc-checkpoint' "$ROOT/commands/checkpoint.md" &&
+	! grep -qiE 'CHECKPOINT_NAME|coverage' "$ROOT/commands/checkpoint.md"
+check "/ecc:checkpoint runs ecc-checkpoint; no unset variables, no coverage delta" $?
+grep -qF '${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan check' "$ROOT/agents/planner.md" &&
+	grep -qF '${CLAUDE_PLUGIN_ROOT}/examples/docs/plans/TEMPLATE.md' "$ROOT/agents/planner.md" &&
+	! grep -q '^## Acceptance criteria' "$ROOT/agents/planner.md"
+check "planner: points at TEMPLATE.md (no inline copy) and runs ecc-plan check" $?
+grep -qF '${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan approve' "$ROOT/commands/plan.md"; check "/ecc:plan approves with ecc-plan approve" $?
+grep -qF '${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan tick' "$ROOT/agents/tdd-guide.md"; check "tdd-guide ticks with ecc-plan tick" $?
+for f in agents/go-build-resolver.md commands/go-build.md commands/build-fix.md; do
+	grep -qF '${CLAUDE_PLUGIN_ROOT}/bin/ecc-go-triage' "$ROOT/$f"; check "$f starts with ecc-go-triage" $?
+done
+missing=$(grep -ohE '\$\{CLAUDE_PLUGIN_ROOT\}/bin/[A-Za-z0-9._-]+' "$ROOT"/agents/*.md "$ROOT"/commands/*.md "$ROOT"/skills/*/SKILL.md |
+	sed 's/\.$//' | sort -u | while read -r ref; do [[ -x "$ROOT/${ref#\$\{CLAUDE_PLUGIN_ROOT\}/}" ]] || echo "$ref"; done)
+[[ -z "$missing" ]]; check "every \${CLAUDE_PLUGIN_ROOT}/bin/<script> named in agents, commands and skills exists and is executable" $? "$missing"
+for s in ecc-plan ecc-checkpoint ecc-go-triage; do
+	[[ -x "$B/$s" ]] && head -n 1 "$B/$s" | grep -qx '#!/usr/bin/env bash' && grep -qx 'set -euo pipefail' "$B/$s"
+	check "$s is an executable bash script with set -euo pipefail" $?
+done
+
+echo "--- $pass passed, $fail failed"
+[[ $fail == 0 ]]

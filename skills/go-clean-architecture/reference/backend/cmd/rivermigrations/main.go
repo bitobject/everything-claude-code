@@ -91,11 +91,14 @@ func run() error {
 		if err := os.WriteFile(name, []byte(body), 0o644); err != nil { //nolint:gosec // a source file for the repository, not a secret
 			return err
 		}
-		fmt.Fprintln(os.Stdout, "wrote", name)
+		if _, err := fmt.Fprintln(os.Stdout, "wrote", name); err != nil {
+			return err
+		}
 		written++
 	}
 	if written == 0 {
-		fmt.Fprintln(os.Stdout, "migrations/ has every River migration")
+		_, err := fmt.Fprintln(os.Stdout, "migrations/ has every River migration")
+		return err
 	}
 	return nil
 }

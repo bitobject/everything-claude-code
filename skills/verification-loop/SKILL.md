@@ -1,6 +1,6 @@
 ---
 name: verification-loop
-description: The quality gate for this stack — what to run, in which order, for the Go backend (make check - pinned tools, generate-check, tidy, gofmt, vet, golangci-lint, go-arch-lint, contract lint, migration checks, race tests with or without PostgreSQL, govulncheck, go fix; make ci adds shuffled tests and the breaking-change gate) and the Next.js web (typecheck, lint, tests, build), and how to report. Use before saying a change is done, before a commit or PR, and after refactors.
+description: The quality gate for this stack — what to run, in which order, for the Go backend (make check - pinned tools, generate-check, tidy, gofmt, vet, golangci-lint, go-arch-lint and its policy probes, contract lint, migration checks, race tests with or without PostgreSQL, govulncheck, go fix; make ci adds shuffled tests and the breaking-change gate) and the Next.js web (typecheck, lint, tests, build), and how to report. Use before saying a change is done, before a commit or PR, and after refactors.
 ---
 
 # Verification loop
@@ -8,13 +8,30 @@ description: The quality gate for this stack — what to run, in which order, fo
 "Done" means the gate passed on the real code, and the report shows the real output.
 If the project has `make check` / `pnpm check`, those are the gate — run them, not a subset.
 
+Run it with the plugin's script. It runs the Backend list below (through `make check`), the web
+`pnpm check` (and `build` in `pre-pr`) and the file hygiene, and prints one report; the e2e run,
+the security scans and the review of the diff stay with you:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full    # quick | full (default) | pre-pr; long Bash timeout or background
+```
+
+The script records each run in the ledger (`.git/ecc/`, never committed): mode, result, and the
+hash of the working tree it ran on. In a repository set up by `/ecc:setup-project`, the Stop hook
+compares the current tree with the last full pass. If code changed since then, Claude is sent back,
+up to twice in a row, to verify or to write a line that starts with `NOT VERIFIED:` and the reason;
+then the turn ends and only the status line shows the state. The same applies to a subagent's
+report.
+The status line (`bin/ecc-statusline`) shows the same state to the user. Only `ecc-verify` writes
+the ledger.
+
 ## Modes
 
 | Mode | When | Runs |
 |---|---|---|
 | `quick` | while iterating | build + vet/typecheck + the tests of the packages you touched |
-| `full` (default) | before saying "done" | everything below for each half that changed |
-| `pre-pr` | before a PR | `full` for both halves + generated-code check + security scans + diff review |
+| `full` (default) | before saying "done" | everything below for every half of the repository |
+| `pre-pr` | before a PR | `make ci` and the web build; then, by hand, the security scans and a review of the diff |
 
 ## Backend, in order — stop at the first failure and fix it
 
@@ -28,6 +45,7 @@ make fmt-check          # gofmt -l
 make vet                # go vet ./...
 make lint               # golangci-lint (.golangci.yml); LINT_FLAGS=--concurrency=1 on a small machine
 make arch               # go-arch-lint: the dependency rule
+make arch-policy        # go-arch-lint must report probes of forbidden imports (entity/contract → platform, entity → usecase, a module → another module's internals)
 make api-lint           # vacuum: the contract rules (api/vacuum.yaml)
 make migrations-check   # no migration version twice; in CI, no timestamp-named file left
 make migrations-lint    # squawk: locks, rewrites, unsafe statements
@@ -71,17 +89,30 @@ step is killed (`NODE_OPTIONS=--max-old-space-size=1024`); say so in the report.
 
 ## Report
 
+`ecc-verify` prints the table; quote it, don't retype it:
+
 ```
 VERIFICATION (full): FAIL
 
-backend  tools ✓  generate ✓  tidy ✓  fmt ✓  vet ✓  lint ✗ 2  arch ✓  api ✓  migrations ✓  test ✓ (-race, PostgreSQL)  vuln ✓  fix ✓
-web      api ✓  typecheck ✓  lint ✓  format ✓  test ✓ 61/61  knip ✓  build ✓  e2e –
+backend  tools-check ✓  generate-check ✓  tidy-check ✓  fmt-check ✓  vet ✓  lint ✗  arch –  …
+web      check ✓
+hygiene  files ✓
 
 Failures:
-- golangci-lint: internal/leads/usecase/assign.go:31:2: forbidigo: use of `time.Now` forbidden …
-  → inject the Clock port (fixing now)
+- backend lint (make lint), exit 2, last lines:
+    internal/leads/usecase/assign.go:31:2: forbidigo: use of `time.Now` forbidden …
 ```
 
-Quote real output for every failure. Don't round "2 lint warnings" to "lint OK", and never make
-a check pass by weakening it (skips, `//nolint` without a reason, loosened config, deleted tests).
-If a check itself looks wrong, stop and ask.
+Then say what you do about each failure (fixing now, or why not). A report has one of three
+outcomes:
+- **done**: `ecc-verify full` (or `pre-pr`) printed PASS on the current tree, quoted;
+- **NOT VERIFIED**: a line that starts with `NOT VERIFIED:` (or `НЕ ПРОВЕРЕНО:`), then what didn't
+  run or failed and why (no database, a check you couldn't fix, the user asked to stop). PARTIAL
+  from the script is this outcome. The Stop gate looks for that line, not for the words inside a
+  sentence;
+- **blocked**: what decision or access you need; when code changed, the report has the
+  `NOT VERIFIED:` line too.
+
+Don't round "2 lint warnings" to "lint OK", and never make a check pass by weakening it (skips,
+`//nolint` without a reason, loosened config, deleted tests). If a check itself looks wrong, stop and
+ask.

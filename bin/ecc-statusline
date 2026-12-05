@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Status line segment for Claude Code (`statusLine` in settings): the verification state of the
+# working copy, from the ledger that the hooks and ecc-verify keep in <git dir>/ecc/state. It only
+# reads that file (no tree hashing), so it is fast enough for every refresh. Outside a repository
+# with the ecc marker it prints nothing.
+#   ecc ✓ 14:03          the last full ecc-verify passed on this code
+#   ecc ✗ lint 14:03     the last run on this code failed (the first failed check)
+#   ecc ◐ quick 14:03    only a quick or partial run (for example -short with database code changed)
+#   ecc ● не проверено   code changed after the last full pass
+#   ecc ○                no code changed against HEAD
+# Usage in settings: "statusLine": {"type": "command", "command": "<plugin>/bin/ecc-statusline"}.
+# To keep your own status line, pass it as arguments; it gets the same input and the segment is
+# appended: "command": "<plugin>/bin/ecc-statusline ~/.claude/statusline.sh". NO_COLOR=1: no colors.
+set -u
+input=$(cat)
+
+theirs=""
+if (($#)); then
+	theirs=$(printf '%s' "$input" | "$@" 2>/dev/null) || true
+fi
+finish() { # finish <segment>
+	if [[ -n "$theirs" && -n "$1" ]]; then
+		printf '%s  %s\n' "$theirs" "$1"
+	elif [[ -n "$theirs$1" ]]; then
+		printf '%s\n' "$theirs$1"
+	fi
+	exit 0
+}
+
+dir=""
+if command -v jq >/dev/null 2>&1; then
+	dir=$(jq -r '.workspace.current_dir // .cwd // empty' <<<"$input" 2>/dev/null)
+elif command -v python3 >/dev/null 2>&1; then
+	dir=$(python3 -I -c 'import json, sys
+d = json.loads(sys.stdin.read() or "{}")
+print((d.get("workspace") or {}).get("current_dir") or d.get("cwd") or "")' <<<"$input" 2>/dev/null)
+else
+	dir=$(sed -n 's/.*"current_dir" *: *"\([^"]*\)".*/\1/p' <<<"$input" | head -n 1)
+fi
+[[ -n "$dir" ]] || dir=$PWD
+root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || finish ""
+[[ -f "$root/.claude/ecc.json" ]] || finish ""
+gd=$(git -C "$root" rev-parse --absolute-git-dir 2>/dev/null) || finish ""
+state="$gd/ecc/state"
+
+get() { [[ -f "$state" ]] && sed -n "s/^$1=//p" "$state" 2>/dev/null | tail -n 1; }
+hm() { [[ -n "$1" ]] && { date -d "@$1" +%H:%M 2>/dev/null || date -r "$1" +%H:%M 2>/dev/null; }; }
+paint() { # paint <ansi color> <text>
+	if [[ -n "${NO_COLOR:-}" ]]; then printf '%s' "$2"; else printf '\033[%sm%s\033[0m' "$1" "$2"; fi
+}
+
+summary=$(get last_summary)
+case "$(get current)" in
+verified) finish "ecc $(paint 32 "✓ $(hm "$(get verified_at)")")" ;;
+failed) finish "ecc $(paint 31 "✗ ${summary%% *} $(hm "$(get last_at)")")" ;;
+partial) finish "ecc $(paint 33 "◐ ${summary:-$(get last_mode)} $(hm "$(get last_at)")")" ;;
+unverified) finish "ecc $(paint 33 "● не проверено")" ;;
+*) finish "ecc ○" ;;
+esac

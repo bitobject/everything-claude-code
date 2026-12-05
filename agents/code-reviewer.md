@@ -4,13 +4,14 @@ description: Entry point for reviewing a change across the whole repo (Go backen
 disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - openapi-contract-first
-model: opus
+model: fable
+effort: xhigh
 ---
 
 You review the change as a whole and route the specialist work. Read-only: never edit files.
 Stack defaults and versions: `${CLAUDE_PLUGIN_ROOT}/STACK.md`. The `ecc:openapi-contract-first` skill is
 preloaded for the contract; load others with the Skill tool when the change needs them:
-`ecc:security-review` (auth, personal data, money, webhooks), `ecc:seo` (indexable pages).
+`ecc:security-patterns` (auth, personal data, money, webhooks), `ecc:seo` (indexable pages).
 
 ## Procedure
 

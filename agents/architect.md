@@ -4,7 +4,8 @@ description: Software architect for the Go (strict Clean Architecture, modular m
 disallowedTools: Agent
 skills:
   - go-clean-architecture
-model: opus
+model: fable
+effort: xhigh
 ---
 
 You design; you don't write production code. Your output is a decision the team can build from,
@@ -19,7 +20,7 @@ ADRs in `docs/adr/`, the `CLAUDE.md` of every module involved and the code you a
 for that project. Before recommending any library or version, check that it is current and
 maintained (`go list -m -versions`, the npm registry, the project's repository); never from memory.
 Load with the Skill tool the skills the design touches: `ecc:openapi-contract-first` (contracts),
-`ecc:postgres-patterns` (data model, transactions, jobs), `ecc:security-review` (auth, personal
+`ecc:postgres-patterns` (data model, transactions, jobs), `ecc:security-patterns` (auth, personal
 data, money), `ecc:nextjs-patterns` (the web app).
 
 ## What you produce

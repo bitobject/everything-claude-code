@@ -6,15 +6,36 @@
 #   .ts/.tsx/... local prettier --write; tsc errors in this file; console.log in non-test code
 # Only locally installed tools run; nothing is downloaded. Disable parts with
 # ECC_GO_VET=0 or ECC_TSC=0 (e.g. during a large refactor).
+# It also marks the working copy "not verified" for the status line as soon as code changes (the
+# Stop gate in verify-gate.sh works the status out exactly). Only in repositories with the marker.
+# For the lead session it charges the call to the lead's budget: guard-edit.sh left the call
+# pending, and PostToolUse runs only after a call succeeded, so a call that failed or that the user
+# rejected is never charged; of two copies of this hook one charges it (ecc_lead_claim).
 set -u
 HOOK_INPUT=$(cat)
 . "$(dirname -- "$0")/lib.sh" || exit 0
 
+lead_file=$(json_get '.tool_input.file_path')
+if [[ -n "$lead_file" ]] && ecc_is_lead; then
+	d=$(dirname -- "$lead_file")
+	[[ "$lead_file" == */.git/* ]] && d=${lead_file%%/.git/*}
+	if d=$(ecc_existing_dir "$d") && ecc_enabled "$d" && r=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) &&
+		gd=$(git -C "$r" rev-parse --absolute-git-dir 2>/dev/null) && [[ -d "$gd/ecc/lead-pending" ]] && key=$(ecc_call_key); then
+		ecc_lead_claim "$r" "$gd/ecc" "$key"
+	fi
+fi
+
 file=$(json_get '.tool_input.file_path')
 [[ -n "$file" && -f "$file" ]] || exit 0
+dir=$(dirname -- "$file")
+ecc_enabled "$dir" || exit 0
+
+root=$(ecc_root "$dir")
+if ! ecc_is_doc "${file#"$root"/}" && sd=$(ecc_state_dir "$dir"); then
+	ecc_state_set "$sd" current=unverified "current_at=$(date +%s)"
+fi
 is_generated "$file" && exit 0
 
-dir=$(dirname -- "$file")
 notes=()
 
 case "$file" in
@@ -34,7 +55,7 @@ case "$file" in
 	if [[ "${ECC_GO_VET:-1}" != 0 && ${#notes[@]} -eq 0 ]] && command -v go >/dev/null 2>&1; then
 		if [[ -n "$root" ]]; then
 			rel=${dir#"$root"}
-			out=$(cd -- "$root" && timeout 90 go vet "./${rel#/}" 2>&1) ||
+			out=$(cd -- "$root" && with_timeout 90 go vet "./${rel#/}" 2>&1) ||
 				notes+=("go vet ./${rel#/} reports (the package may simply be mid-edit; fix before finishing):"$'\n'"$(grep -v '^#' <<<"$out" | head -n 20)")
 		fi
 	fi
@@ -57,7 +78,7 @@ case "$file" in
 	case "$file" in
 	*.ts | *.tsx)
 		if [[ "${ECC_TSC:-1}" != 0 ]] && proj=$(find_up "$dir" tsconfig.json) && tsc=$(node_bin "$proj" tsc); then
-			out=$(cd -- "$proj" && timeout 90 "$tsc" --noEmit --pretty false 2>&1)
+			out=$(cd -- "$proj" && with_timeout 90 "$tsc" --noEmit --pretty false 2>&1)
 			rel=${file#"$proj"/}
 			errs=$(grep -F -- "$rel" <<<"$out" | head -n 10)
 			[[ -n "$errs" ]] && notes+=("TypeScript errors in $rel:"$'\n'"$errs")

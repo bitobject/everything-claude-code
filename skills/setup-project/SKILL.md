@@ -64,10 +64,25 @@ Steps:
    `tools.lock`, check for newer releases under its 14-day policy.
 7. Marker: write `<repo root>/.claude/ecc.json` as
    `{"plugin": "ecc", "version": "<version from ../../.claude-plugin/plugin.json>"}`, whatever the
-   target; if it exists, update only `version`. With the marker, the plugin's SessionStart and
-   SubagentStart hook gives the main session and every subagent one line with the paths of
-   `${CLAUDE_PLUGIN_ROOT}/STACK.md`, the reference app and the skills; without it the hook stays silent. The built-in
-   Explore and Plan agents need that line most: they get no `CLAUDE.md` and no rules. Commit the
-   marker with the rules.
+   target; if it exists, update only `version`. Every hook of the plugin acts only in a repository
+   with the marker, and stays silent elsewhere:
+   - the SessionStart and SubagentStart line with the paths of `${CLAUDE_PLUGIN_ROOT}/STACK.md`,
+     the reference app and the skills (the built-in Explore and Plan agents need it most: they get
+     no `CLAUDE.md` and no rules);
+   - the guards before edits and shell commands;
+   - the checks after edits;
+   - the ledger of verified trees and the Stop gate;
+   - the message about missing tools.
+
+   Commit the marker with the rules. Then offer the status line, which shows whether the current
+   code passed `ecc-verify`. When neither `.claude/settings.local.json` nor the user's settings
+   set `statusLine`, propose adding
+   `{"statusLine": {"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/ecc-statusline"}}` to
+   `.claude/settings.local.json`; that file isn't committed, and the path is this machine's (for a
+   plugin installed from a marketplace cache it changes with each update: run this step again). When
+   one exists, propose keeping it by passing its command as arguments:
+   `"command": "${CLAUDE_PLUGIN_ROOT}/bin/ecc-statusline <their command>"`. Write it only after the
+   user agrees.
 8. Report what was copied, skipped or left for the user to decide, whether the marker was created
-   or updated, and the open questions that remain in `docs/architecture/`.
+   or updated, whether the status line was added, and the open questions that remain in
+   `docs/architecture/`.

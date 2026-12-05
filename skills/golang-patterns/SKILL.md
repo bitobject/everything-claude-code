@@ -219,12 +219,15 @@ OpenTelemetry, in the reference (`platform/telemetry`, `httpserver/observe.go`,
   fail readiness, wait `SHUTDOWN_DRAIN_DELAY` for the load balancer to notice, then `Shutdown`
   with a grace period.
 - The client IP for limits and captcha checks comes only from `httpserver.ClientIP`, which trusts
-  `X-Forwarded-For` only from the proxies' addresses (security-review skill).
+  `X-Forwarded-For` only from the proxies' addresses (security-patterns skill).
 
 ## Resources and I/O
 
-- `defer rows.Close()` / `defer resp.Body.Close()` right after the error check.
-- For writes, the `Close` error matters: `if err := f.Close(); err != nil { return … }`.
+- Close right after the error check: `defer rows.Close()` (pgx rows return no error); a read
+  side's error is ignored explicitly, `defer func() { _ = resp.Body.Close() }()`.
+- For writes, the `Close` and `Flush` errors matter: `if err := f.Close(); err != nil { return … }`.
+  errcheck reports an unchecked one (`.golangci.yml` has no exclusion for them). `csv.Writer.Flush`
+  returns nothing: check `w.Error()` after it.
 - `http.Client` always with a `Timeout` (or per-request context deadline); never the zero client
   for outbound calls. Reuse clients; they pool connections.
 - Paths built from input: `os.OpenRoot(dir)` then `root.Open(name)` (1.24): it refuses `..` escapes.
@@ -242,7 +245,8 @@ OpenTelemetry, in the reference (`platform/telemetry`, `httpserver/observe.go`,
 
 ## Tooling
 
-`make check` is the definition of done (verification-loop skill); the pieces:
+`make check` is the gate; run it through `/ecc:verify` (`ecc-verify full`), which records the result
+(verification-loop skill); the pieces:
 
 ```bash
 gofmt -l .                                # no output = formatted
@@ -259,11 +263,17 @@ go mod tidy -diff                         # go.mod and go.sum are tidy
 with golangci-lint 2.15.0) is the starting configuration; set `goimports.local-prefixes` to the
 module path. What it adds beyond the standard set, and why:
 - depguard: `google/uuid`, `pkg/errors`, `x/exp/slices`, `x/exp/maps`, `math/rand`, `io/ioutil`
-  banned everywhere; `net/...`, `database/...`, `os` and `log` banned in `entity` and `usecase`
+  banned everywhere; `net`, `net/http`, `net/rpc`, `net/smtp`, `database/...`, `os` and `log` banned in `entity` and
+  `usecase` (`net/url`, `net/netip` and `net/mail` stay allowed for parsing)
   (go-arch-lint can't see standard packages);
-- forbidigo: `fmt.Print*`, `log.Print*/Fatal*/Panic*`, `context.Background/TODO` outside `cmd/` and
-  tests, `time.Now` in `entity` and `usecase` (the Clock port);
-- sloglint (above), usetesting (`t.Context`, `t.TempDir`, `t.Setenv`), govet `nilness`, errorlint,
+- forbidigo (by type, `analyze-types`): `fmt.Print*`, `log.Print*/Fatal*/Panic*`,
+  `context.Background/TODO` outside `cmd/` and tests, `time.Now` in `entity` and `usecase` (the
+  Clock port), raw SQL on pgx (`Exec`, `Query`, `QueryRow`, `SendBatch`, `CopyFrom` on a pool,
+  connection or transaction) outside `platform/postgres` and tests: SQL is a sqlc query;
+- errcheck without the `std-error-handling` exclusion preset, so an unchecked `Close` or `Flush`
+  fails; `check-type-assertions`;
+- sloglint (above), usetesting (`t.Context()` instead of `context.Background/TODO` in tests,
+  `t.TempDir`, `t.Setenv`), govet `nilness`, errorlint,
   `exhaustive` with `default-signifies-exhaustive: false` (a new enum value breaks the build until
   every switch handles it), nolintlint (a `//nolint` names the linter and the reason), revive with
   its default rules kept.

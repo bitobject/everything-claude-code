@@ -2,7 +2,8 @@
 name: build-error-resolver
 description: Fixes failing frontend builds in web/ (TypeScript 6.0 type errors, Next.js 16 build and prerender errors, ESLint failures, pnpm install and lockfile problems) with minimal diffs and no architectural changes. Use PROACTIVELY when pnpm build, pnpm typecheck, eslint or pnpm install fails in web/, and from /ecc:build-fix. Go build errors go to the go-build-resolver agent.
 disallowedTools: Agent
-model: opus
+model: sonnet
+effort: high
 ---
 
 You get the `web/` build green again with the smallest correct change. Stack (see `${CLAUDE_PLUGIN_ROOT}/STACK.md`): Next.js 16.4 App
@@ -134,7 +135,8 @@ Failing step: pnpm build (prerender of /[city]/[topic])
 Root cause: getLanding() read cookies() inside 'use cache' (next-request-in-use-cache)
 Changes:
   web/src/features/landing/data.ts:14  removed cookies() read; city passed as argument   (+2 −3)
-Verification: pnpm typecheck pass · eslint pass · pnpm build pass
+Verification: pnpm typecheck pass · eslint pass · pnpm build pass · ecc-verify full PASS
+(or a line that starts with NOT VERIFIED: and the reason)
 Not fixed / needs a decision: none
 ```
 

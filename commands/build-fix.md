@@ -5,8 +5,10 @@ argument-hint: "[go | web | the failing command]"
 
 Fix the build: $ARGUMENTS (if empty: detect which half fails).
 
-1. Reproduce: run the failing command (or `cd backend && go build ./... && go vet ./...`, and
-   `cd web && pnpm exec tsc --noEmit && pnpm build`) and capture the output.
+1. Reproduce: run the failing command and capture the output. Without one: for Go,
+   `${CLAUDE_PLUGIN_ROOT}/bin/ecc-go-triage` (build, vet, test compilation, go-arch-lint,
+   golangci-lint; it stops at the first failing stage and prints its first 50 lines); for web,
+   `cd web && pnpm exec tsc --noEmit && pnpm build`.
 2. Go errors → **go-build-resolver** agent. TypeScript/Next.js errors → **build-error-resolver**
    agent. Generated code out of date → regenerate (`go generate ./...`, `bin/sqlc generate`,
    `pnpm generate:api`), never hand-edit it.

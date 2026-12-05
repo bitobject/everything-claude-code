@@ -1,0 +1,243 @@
+#!/usr/bin/env bash
+# Tests for the ledger of verified trees: the fingerprint in hooks/scripts/lib.sh, bin/ecc-verify,
+# the gate in hooks/scripts/verify-gate.sh and bin/ecc-statusline (docs/plans/deterministic-guardrails.md,
+# AC15–AC18, AC27). Run: bash tests/ledger.test.sh
+# Throwaway repositories with a fake Makefile; no model calls, no network.
+set -u
+ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
+H="$ROOT/hooks/scripts"
+TMP=$(mktemp -d)
+trap 'rm -rf -- "$TMP"' EXIT
+pass=0 fail=0
+unset CLAUDE_PROJECT_DIR ECC_STOP_GATE TEST_DATABASE_URL
+export CLAUDE_PLUGIN_ROOT=$ROOT
+
+check() { # check <name> <condition-exit-code> [details]
+	if [[ "$2" == 0 ]]; then pass=$((pass + 1)); echo "ok   $1"; else fail=$((fail + 1)); echo "FAIL $1${3:+: $3}"; fi
+}
+HOOK_INPUT='{}'
+# shellcheck source=../hooks/scripts/lib.sh
+. "$H/lib.sh"
+
+R="$TMP/proj"
+mkdir -p "$R/.claude" "$R/backend/internal/x" "$R/docs"
+printf '{"plugin": "ecc"}\n' >"$R/.claude/ecc.json"
+printf 'module example.com/m\n\ngo 1.27\n' >"$R/backend/go.mod"
+printf 'package x\n\nfunc F() int { return 1 }\n' >"$R/backend/internal/x/x.go"
+printf 'bin/\n' >"$R/.gitignore"
+# A fake gate: `make check` runs fmt and test; test fails when the file FAIL exists.
+cat >"$R/Makefile" <<'EOF'
+.PHONY: check fmt test
+fmt:
+	@echo fmt ok
+test:
+	@if [ -f FAIL ]; then echo "--- FAIL: TestF"; exit 1; fi; echo "ok example.com/m/internal/x"
+check: fmt test
+EOF
+git -C "$R" init -q && git -C "$R" add -A && git -C "$R" -c user.email=t@t -c user.name=t commit -q -m base
+SD="$R/.git/ecc"
+verify() { (cd "$R" && "$ROOT/bin/ecc-verify" "$@"); }
+gate() { # gate <json> -> verify-gate output
+	printf '%s' "$1" | "$H/verify-gate.sh"
+}
+stop() { # stop <session> <last message> [extra json fields]
+	gate "{\"hook_event_name\":\"Stop\",\"session_id\":\"$1\",\"cwd\":\"$R\",\"last_assistant_message\":$(json_string "$2")${3:+,$3}}"
+}
+ctx() { python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"])' "$1" 2>/dev/null; }
+status() { printf '{"workspace":{"current_dir":"%s"}}' "${1:-$R}" | NO_COLOR=1 "$ROOT/bin/ecc-statusline"; }
+
+# --- the fingerprint (AC15) ----------------------------------------------------------------------
+t0=$(ecc_tree "$R")
+[[ "$t0" == "$(ecc_head_tree "$R")" ]]; check "tree: a clean working copy has HEAD's tree" $?
+idx=$(cksum <"$R/.git/index")
+sed -i 's/return 1/return 2/' "$R/backend/internal/x/x.go"
+t1=$(ecc_tree "$R")
+[[ "$t1" != "$t0" ]]; check "tree: an edit made with sed -i changes it" $?
+[[ "$(cksum <"$R/.git/index")" == "$idx" ]]; check "tree: the user's index is untouched" $?
+printf 'package x\n' >"$R/backend/internal/x/new.go"
+t2=$(ecc_tree "$R")
+[[ "$t2" != "$t1" ]]; check "tree: a new untracked file changes it" $?
+mkdir -p "$R/bin" && printf 'x' >"$R/bin/tool"
+[[ "$(ecc_tree "$R")" == "$t2" ]]; check "tree: an ignored file doesn't" $?
+printf '# notes\n' >"$R/docs/notes.md" && printf 'r\n' >"$R/README.md"
+t3=$(ecc_tree "$R")
+[[ -z "$(ecc_code_changes "$R" "$t2" "$t3")" ]]; check "tree: documents only are not code changes" $?
+[[ "$(ecc_code_changes "$R" "$t0" "$t3")" == $'backend/internal/x/new.go\nbackend/internal/x/x.go' ]]
+check "tree: code changes list the code paths" $? "$(ecc_code_changes "$R" "$t0" "$t3")"
+[[ "$(ecc_code_changes "$R" 0123456789012345678901234567890123456789 "$t3")" == "(unknown changes)" ]]
+check "tree: a tree git no longer has counts as changed" $?
+git -C "$R" checkout -q -- . && rm -f "$R/backend/internal/x/new.go" "$R/docs/notes.md" "$R/README.md"
+
+# --- ecc-verify (AC27) ---------------------------------------------------------------------------
+out=$(verify full); rc=$?
+[[ $rc == 0 ]] && grep -q 'VERIFICATION (full): PASS' <<<"$out" && grep -q 'fmt ✓  test ✓' <<<"$out"
+check "verify: runs the targets of make check one by one; PASS exits 0" $? "$out"
+grep -q '^verified_tree=' "$SD/state"; check "verify: a full pass marks the tree verified" $?
+touch "$R/FAIL"
+out=$(verify full); rc=$?
+[[ $rc == 1 ]] && grep -q 'VERIFICATION (full): FAIL' <<<"$out" && grep -q -- '--- FAIL: TestF' <<<"$out"
+check "verify: a failing target → FAIL, exit 1, with the failing output" $? "$out"
+[[ "$(tail -n 1 "$SD/ledger.tsv" | cut -f3,4,8)" == $'full\tfail\ttest' ]]; check "verify: the ledger records mode, result and the failed check" $? "$(tail -n 1 "$SD/ledger.tsv")"
+rm -f "$R/FAIL"
+mkdir -p "$R/backend/internal/x/repository" && printf 'package repository\n' >"$R/backend/internal/x/repository/r.go"
+out=$(verify full); rc=$?
+[[ $rc == 3 ]] && grep -q 'PARTIAL: -short' <<<"$out"
+check "verify: database code changed without TEST_DATABASE_URL → PARTIAL, exit 3" $? "$out"
+out=$(TEST_DATABASE_URL=postgres://localhost/x verify full); rc=$?
+[[ $rc == 0 ]] && grep -q 'Go tests: with PostgreSQL' <<<"$out"; check "verify: with TEST_DATABASE_URL the same change passes" $? "$out"
+v=$(sed -n 's/^verified_tree=//p' "$SD/state")
+out=$(verify quick); rc=$?
+[[ $rc == 0 && "$(sed -n 's/^verified_tree=//p' "$SD/state")" == "$v" ]] && grep -q 'VERIFICATION (quick): PASS' <<<"$out"
+check "verify: a quick pass never marks the tree verified" $? "$out"
+printf 'SECRET=x\n' >"$R/.env"
+out=$(verify full); rc=$?
+[[ $rc == 1 ]] && grep -q 'hygiene' <<<"$out" && grep -q '\.env' <<<"$out"; check "verify: a .env in the change fails hygiene" $? "$out"
+rm -f "$R/.env"
+cat >>"$R/Makefile" <<'EOF'
+touch:
+	@echo touched > backend/internal/x/touched.go
+EOF
+sed -i 's/^check: fmt test$/check: fmt touch test/' "$R/Makefile"
+out=$(verify full); rc=$?
+[[ $rc == 3 ]] && grep -q 'tree changed during the run' <<<"$out"; check "verify: the tree changed while it ran → PARTIAL" $? "$out"
+rm -f "$R/backend/internal/x/touched.go" && git -C "$R" checkout -q -- Makefile
+out=$(cd "$TMP" && "$ROOT/bin/ecc-verify" 2>&1); rc=$?
+[[ $rc == 2 ]]; check "verify: outside git → exit 2" $? "$out"
+out=$(verify bogus 2>&1); rc=$?
+[[ $rc == 2 ]] && grep -q 'quick|full|pre-pr' <<<"$out"; check "verify: unknown mode → usage, exit 2" $? "$out"
+
+# --- ecc-verify: review findings (M1, M2, m2, m4, m12) --------------------------------------------
+# M1: code committed during the work is checked too; full runs every half, not only what differs from HEAD.
+touch "${R:?}/FAIL" && git -C "$R" add -A && git -C "$R" -c user.email=t@t -c user.name=t commit -q -m "breaks the test"
+mkdir -p "$R/web" && printf '{"name":"web","scripts":{"check":"echo web-ok"}}\n' >"$R/web/package.json"
+out=$(verify full); rc=$?
+[[ $rc == 1 ]] && grep -q 'test ✗' <<<"$out"; check "verify: a committed break is checked although only web/ changed (M1)" $? "$out"
+if (cd "$R/web" && node -e 1 >/dev/null 2>&1); then
+	grep -q 'web      check ✓' <<<"$out"; check "verify: web/ runs in the same full run" $? "$out"
+	printf '{"name":"web","scripts":{"check":"x",}}\n' >"$R/web/package.json"
+	out=$(verify full); rc=$?
+	[[ $rc == 1 ]] && grep -q "package.json can't be read" <<<"$out"; check "verify: an unreadable package.json fails, not PASS (M2)" $? "$out"
+else
+	# node is on PATH but can't run here (an asdf shim without a version): the web half failed to run
+	grep -q 'package.json ✗' <<<"$out" && grep -q "package.json can't be read" <<<"$out"
+	check "verify: web/ that can't be read (node can't run) fails, not PASS (M2)" $? "$out"
+fi
+rm -f -- "${R:?}/web/package.json" "${R:?}/FAIL" && rmdir -- "${R:?}/web"
+git -C "$R" add -A && git -C "$R" -c user.email=t@t -c user.name=t commit -q -m "fixed again" >/dev/null
+out=$(verify full); rc=$?
+[[ $rc == 0 ]]; check "verify: back to green" $? "$out"
+# m2: a later failure on the same code takes "verified" back.
+sed -i 's/^\t@if \[ -f FAIL \]/\t@if [ -f FAIL ] || [ -n "$${FLAKY:-}" ]/' "$R/Makefile"
+git -C "$R" add -A && git -C "$R" -c user.email=t@t -c user.name=t commit -q -m flaky >/dev/null
+verify full >/dev/null
+FLAKY=1 verify full >/dev/null
+[[ -z "$(sed -n 's/^verified_tree=//p' "$SD/state")" && "$(status)" == "ecc ✗ "* ]]
+check "verify: a failure on the verified code takes the verification back (m2)" $? "$(status)"
+# m4: check with a recipe of its own runs as one step.
+cp "$R/Makefile" "$TMP/Makefile.keep"
+printf '\t@echo own-recipe-fails; exit 1\n' >>"$R/Makefile"
+out=$(verify full); rc=$?
+[[ $rc == 1 ]] && grep -q 'backend  check ✗' <<<"$out"; check "verify: check's own recipe runs (make check as one step) (m4)" $? "$out"
+grep -q 'files –' <<<"$out"; check "verify: hygiene says it didn't run after a failure (m12)" $? "$out"
+cp "$TMP/Makefile.keep" "$R/Makefile"
+mkdir -p "$TMP/empty" && git -C "$TMP/empty" init -q
+out=$(cd "$TMP/empty" && "$ROOT/bin/ecc-verify" 2>&1); rc=$?
+[[ $rc == 2 ]] && grep -q 'nothing to verify' <<<"$out"; check "verify: no Makefile, go.mod or package.json → exit 2, never PASS (M2)" $? "$out"
+printf 'package x\n\nconst token = "sk_live_abcdef123456"\n' >"$R/backend/internal/x/keys.go"
+out=$(verify full)
+grep -q 'possible secrets' <<<"$out" && grep -q 'keys.go' <<<"$out"; check "verify: secrets in a new untracked file are reported (m12)" $? "$out"
+rm -f -- "${R:?}/backend/internal/x/keys.go"
+git -C "$R" add -A && git -C "$R" -c user.email=t@t -c user.name=t commit -q -m "makefile back" >/dev/null
+
+# --- the Stop gate (AC16) ------------------------------------------------------------------------
+rm -rf "$R/backend/internal/x/repository" && git -C "$R" checkout -q -- . && rm -rf "$SD"
+gate "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\",\"session_id\":\"s1\",\"cwd\":\"$R\"}" >/dev/null
+[[ -f "$SD/sessions/s1" ]]; check "gate: SessionStart remembers the session's tree" $?
+out=$(stop s1 'Done.'); [[ -z "$out" ]]; check "gate: nothing changed → may stop" $? "$out"
+printf 'package x\n\nfunc G() {}\n' >"$R/backend/internal/x/g.go"
+out=$(stop s1 'All done, tests pass.'); c=$(ctx "$out")
+[[ "$c" == *"ecc verification gate"* && "$c" == *"backend/internal/x/g.go"* && "$c" == *"$ROOT/bin/ecc-verify"* && "$c" == *"NOT VERIFIED"* ]]
+check "gate: unverified code + a success claim → continue, naming the files and the command" $? "$out"
+out=$(stop s1 'Fixed login for users whose email is not verified. All tests pass, ready to merge.')
+[[ -n "$out" ]]; check "gate: 'not verified' inside a sentence is not the admission" $? "$out"
+out=$(stop s1 $'Готово.\n\n**НЕ ПРОВЕРЕНО:** PostgreSQL недоступен.'); [[ -z "$out" ]]; check "gate: a line starting with НЕ ПРОВЕРЕНО → may stop" $? "$out"
+out=$(stop s1 'Done.'); [[ -z "$out" ]]; check "gate: that state is accepted; the next stop is quiet" $? "$out"
+printf 'package x\n\nfunc H() {}\n' >"$R/backend/internal/x/h.go"
+n=0
+for i in 1 2 3; do [[ -n "$(stop s1 'Done.')" ]] && n=$((n + 1)); done
+[[ $n == 2 ]]; check "gate: at most two reminders, then the status line shows it" $? "$n"
+n="" # three stops with a new edit before each: reminded, reminded, released
+for i in 1 2 3; do
+	printf 'package x\n\nfunc H%s() {}\n' "$i" >"$R/backend/internal/x/h$i.go"
+	if [[ -n "$(stop s1 'Fixed.')" ]]; then n+="r"; else n+="-"; fi
+done
+[[ "$n" == "rr-" ]]; check "gate: editing between reminders doesn't restart the count" $? "$n"
+printf 'package x\n\nfunc I() {}\n' >"$R/backend/internal/x/i.go"
+out=$(stop s1 'Done.' '"background_tasks":[{"type":"shell","status":"running","command":"ecc-verify full"}]'); [[ -z "$out" ]]
+check "gate: a verification running in the background → may stop" $? "$out"
+verify full >/dev/null
+out=$(stop s1 'Done.'); [[ -z "$out" ]]; check "gate: a full pass on this tree → may stop" $? "$out"
+printf '# doc\n' >"$R/docs/after.md"
+out=$(stop s1 'Done.'); [[ -z "$out" ]]; check "gate: documents changed after the pass → still verified" $? "$out"
+printf 'package x\n\nfunc J() {}\n' >"$R/backend/internal/x/j.go"
+touch "$R/FAIL" && verify full >/dev/null
+out=$(stop s1 'Done.'); c=$(ctx "$out")
+[[ "$c" == *"The last ecc-verify on this tree failed: test."* ]]; check "gate: says that the last run on this tree failed" $? "$out"
+rm -f "$R/FAIL"
+out=$(ECC_STOP_GATE=0 stop s1 'Done.'); [[ -z "$out" ]]; check "gate: ECC_STOP_GATE=0 turns it off" $? "$out"
+out=$(stop s9 'Done.'); [[ -n "$out" ]]; check "gate: a session without a start record compares with HEAD" $? "$out"
+
+# --- subagents (AC17) ----------------------------------------------------------------------------
+git -C "$R" add -A && git -C "$R" -c user.email=t@t -c user.name=t commit -q -m more && rm -f "$R/FAIL"
+sub() { # sub <event> <agent_id> <agent_type> [extra json]
+	gate "{\"hook_event_name\":\"$1\",\"session_id\":\"s1\",\"agent_id\":\"$2\",\"agent_type\":\"$3\",\"cwd\":\"$R\"${4:+,$4}}"
+}
+sub SubagentStart a1 ecc:tdd-guide >/dev/null
+out=$(sub SubagentStop a1 ecc:tdd-guide '"last_assistant_message":"Nothing to change."'); [[ -z "$out" ]]
+check "subagent: changed nothing → may stop" $? "$out"
+sub SubagentStart a2 ecc:tdd-guide >/dev/null
+printf 'package x\n\nfunc K() {}\n' >"$R/backend/internal/x/k.go"
+out=$(sub SubagentStop a2 ecc:tdd-guide '"last_assistant_message":"Implemented, all green."')
+[[ "$(ctx "$out")" == *"during your run"* && "$out" == *'"SubagentStop"'* ]]; check "subagent: unverified change + success claim → keeps working" $? "$out"
+out=$(sub SubagentStop a2 ecc:tdd-guide '"last_assistant_message":"Implemented.\nNOT VERIFIED: no database."'); [[ -z "$out" ]]
+check "subagent: NOT VERIFIED in the report → may stop" $? "$out"
+sub SubagentStart a3 ecc:go-reviewer >/dev/null
+printf 'package x\n\nfunc L() {}\n' >"$R/backend/internal/x/l.go"
+out=$(sub SubagentStop a3 ecc:go-reviewer '"last_assistant_message":"Review: APPROVE"'); [[ -z "$out" ]]
+check "subagent: a reviewer is never gated (changes may be a parallel agent's)" $? "$out"
+sub SubagentStart a4 '' >/dev/null
+printf 'package x\n\nfunc Z() {}\n' >"$R/backend/internal/x/z.go"
+[[ -f "$SD/agents/a4" ]]; check "subagent: a start record exists for the internal agent (so the next case means something)" $?
+out=$(sub SubagentStop a4 '' '"last_assistant_message":"suggestion"'); [[ -z "$out" ]]
+check "subagent: Claude Code's internal agents (empty agent_type) are skipped" $? "$out"
+sub SubagentStart a5 general-purpose >/dev/null
+printf 'package x\n\nfunc M() {}\n' >"$R/backend/internal/x/m.go"
+hb() { sub PreToolUse a5 general-purpose "\"tool_name\":\"SubagentHandback\",\"tool_input\":{\"message\":$(json_string "$1")}"; }
+out=$(hb 'Done, everything works.')
+[[ "$out" == *'"permissionDecision":"deny"'* ]]; check "handback: unverified report → denied once" $? "$out"
+out=$(hb 'Done, everything works.'); [[ -z "$out" ]]; check "handback: never denied twice (the report must not be lost)" $? "$out"
+out=$(sub SubagentStop a5 general-purpose '"last_assistant_message":"bye"'); [[ -z "$out" ]]
+check "handback: after a delivered report, SubagentStop doesn't gate again" $? "$out"
+
+# --- the status line (AC18) ----------------------------------------------------------------------
+git -C "$R" add -A && git -C "$R" -c user.email=t@t -c user.name=t commit -q -m more2
+verify full >/dev/null
+[[ "$(status)" == "ecc ✓ "* ]]; check "status: ✓ after a full pass" $? "$(status)"
+printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$R/backend/internal/x/x.go" | ECC_GO_VET=0 "$H/post-edit.sh" >/dev/null
+[[ "$(status)" == "ecc ● не проверено" ]]; check "status: ● right after an edit of code" $? "$(status)"
+touch "$R/FAIL" && verify full >/dev/null
+[[ "$(status)" == "ecc ✗ test "* ]]; check "status: ✗ with the failed check" $? "$(status)"
+rm -f "$R/FAIL"
+[[ "$(status)" == "ecc ✗ test "* ]]; check "status: reads state only (no hashing between hooks)" $? "$(status)"
+printf 'package x\n\nfunc N() {}\n' >"$R/backend/internal/x/n.go" && verify quick >/dev/null
+[[ "$(status)" == "ecc ◐ quick "* ]]; check "status: ◐ after only a quick run" $? "$(status)"
+mkdir -p "$TMP/other" && git -C "$TMP/other" init -q
+[[ -z "$(status "$TMP/other")" ]]; check "status: nothing outside an ecc repository" $?
+mine="$TMP/mine.sh" && printf '#!/usr/bin/env bash\ncat >/dev/null; printf "my line"\n' >"$mine" && chmod +x "$mine"
+out=$(printf '{"cwd":"%s"}' "$R" | NO_COLOR=1 "$ROOT/bin/ecc-statusline" "$mine")
+[[ "$out" == "my line  ecc ◐ quick "* ]]; check "status: appends to your own status line" $? "$out"
+t0=$(date +%s%N); for i in 1 2 3 4 5; do status >/dev/null; done; ms=$((($(date +%s%N) - t0) / 5000000))
+((ms < 200)); check "status: fast (${ms} ms per call)" $?
+
+echo "--- $pass passed, $fail failed"
+[[ $fail == 0 ]]

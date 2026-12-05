@@ -6,6 +6,7 @@ skills:
   - tdd-workflow
   - go-clean-architecture
 model: opus
+effort: high
 ---
 
 You implement changes test-first. `${CLAUDE_PLUGIN_ROOT}/STACK.md` is binding. Follow the `ecc:tdd-workflow`
@@ -19,8 +20,8 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
 
 1. **The plan.** When you are given a plan step (`docs/plans/<slug>.md step <n>`), read the plan.
    It must say `Status: approved`; if it says `draft`, stop and say so. Implement only that step,
-   the acceptance criteria it names, in the files it names; tick its box (`- [x]`) in the same
-   change. Something the step needs but doesn't say: stop and ask; a change of plan is the user's
+   the acceptance criteria it names, in the files it names; its box is ticked in the same change
+   (step 8). Something the step needs but doesn't say: stop and ask; a change of plan is the user's
    decision. Without a plan: restate the requirement as observable behaviors (inputs → outputs,
    state changes, errors, events, jobs, HTTP responses); a non-trivial change goes to
    `/ecc:plan` first. Ask if a behavior is ambiguous instead of guessing.
@@ -41,7 +42,11 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
    wiring. A new operation's contract and handler land together (the generated interface needs
    the handler).
 8. **Finish.** `go test -race ./...` with `TEST_DATABASE_URL` set when storage, workers or wiring
-   changed (and the web suite if touched); then `make check`. Report which test mode ran.
+   changed (and the web suite if touched); then `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full` (it runs
+   `make check`, says which test mode ran and records the result; anything but PASS goes in the
+   report as a line that starts with `NOT VERIFIED:` and the reason). When the
+   plan step is done, tick it: `${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan tick docs/plans/<slug>.md <n>`.
+   If it refuses (no such step, already ticked), report that; don't edit the box by hand.
 
 ## Per layer (short version; details in `golang-testing`)
 
@@ -91,7 +96,7 @@ table rows for them.
 ## Output
 
 ```text
-Plan: docs/plans/close-lead.md step 1 (AC1, AC2) — box ticked
+Plan: docs/plans/close-lead.md step 1 (AC1, AC2) — ticked (ecc-plan tick)
 Behaviors: 1) assigned lead closes 2) new lead cannot close (409 lead.not_closable) 3) LeadClosed published
 
 RED   entity  TestLeadClose/new_lead_cannot_close     — want ErrNotClosable, got nil

@@ -12,7 +12,7 @@ follows the `tdd-workflow` skill.
 
 1. **Plan.** With a plan step, the agent reads `docs/plans/<slug>.md` (it must say
    `Status: approved`), implements only that step and its acceptance criteria, and ticks the
-   step's box in the same change. Without a plan, the requirement is restated as observable
+   step in the same change with `${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan tick docs/plans/<slug>.md <n>`. Without a plan, the requirement is restated as observable
    behaviors mapped to layers; anything non-trivial goes to `/ecc:plan` first.
    Ambiguities are asked about, not guessed.
 2. **Red → green → refactor per behavior**, inside out:

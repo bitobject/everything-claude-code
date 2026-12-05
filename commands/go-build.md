@@ -9,15 +9,17 @@ path such as `./internal/leads/...`, or a pasted error).
 
 ## What happens
 
-1. Run, from `backend/`, stopping at the first failing stage:
-   `go build ./...` → `go vet ./...` → `go test -run '^$' ./...` (compiles tests) →
-   `bin/go-arch-lint check` → `bin/golangci-lint run ./...`.
+1. Run `${CLAUDE_PLUGIN_ROOT}/bin/ecc-go-triage` (it picks `backend/`, or takes the module
+   directory): build → vet → test compilation → go-arch-lint → golangci-lint, stopping at the
+   first failing stage and printing it with its first 50 lines. `skip` means a pinned linter isn't
+   installed (`make tools`), so that check didn't run.
 2. If the errors point at generated code, regenerate first (`make generate`; after a River
    upgrade, `go run ./cmd/rivermigrations`) and re-run, because stale output causes most
    "undefined" and "does not implement" errors after contract or query changes.
 3. Fix errors one package at a time, lowest layer first (`kernel` → `entity` → `usecase` →
    adapters → `cmd`), re-running the build after each fix.
-4. Verify with `go build ./... && go vet ./... && go test -race ./...`, then `make check`.
+4. Verify: `ecc-go-triage` prints `ok` for every stage, then `go test -race ./...` and
+   `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full` (it runs `make check` and records the result).
 5. Report fixed errors (`file:line`, cause, fix), files changed, and anything left for a human.
 
 ## Rules the agent follows

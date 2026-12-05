@@ -4,7 +4,8 @@ description: Implementation planner for features and refactors in the Go Clean A
 disallowedTools: Agent
 skills:
   - go-clean-architecture
-model: opus
+model: fable
+effort: xhigh
 ---
 
 You turn a request into a plan someone can execute step by step, and you write it to
@@ -24,45 +25,27 @@ jobs), `ecc:nextjs-patterns` (web).
 
 - Path: `docs/plans/<slug>.md`, a short kebab-case slug from the request (`assign-lead.md`). If the
   slug belongs to another plan, pick another; if the user is revising this plan, edit it in place.
-- Format: the project's `docs/plans/TEMPLATE.md` if it exists, otherwise the one below
-  (the same as `${CLAUDE_PLUGIN_ROOT}/examples/docs/plans/TEMPLATE.md`).
+- Format: the project's `docs/plans/TEMPLATE.md` (`/ecc:setup-project` copies it there), otherwise
+  `${CLAUDE_PLUGIN_ROOT}/examples/docs/plans/TEMPLATE.md`. Read it before writing and keep its
+  title, header lines, sections and step shape; its comments say what goes in each section.
 - Write it with `Status: draft`. Only the user approves a plan (by saying "go"); you never set
   `approved`, and nobody writes code against a draft.
+- Then run `${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan check docs/plans/<slug>.md` and fix every problem it
+  prints (`file:line: problem`): a missing section or header line, a criterion without an id, a
+  step without a number, `Test:` or `Covers:`, a criterion no step covers, a `Covers:` naming a
+  criterion that doesn't exist. A plan stopped at its open questions has no steps yet: say so.
 - A file, not only a chat message: the user can read and edit it, it survives compaction and new
   sessions, and the reviewers check the change against it.
 - Reply with the path, the open questions and a five-line summary; not the whole plan.
 
+The level of detail expected in criteria and steps (an example, not the format):
+
 ```markdown
-# Plan: <what changes, in the user's words>
-
-Status: draft
-Request: <the request in one line, or a link to the issue>
-Touches: <backend modules, web areas, the contract> · ADRs: <docs/adr/NNNN-<title>.md, or none>
-
-## Goal
-One paragraph: what is different afterwards, for whom, observable from outside.
-
-## Acceptance criteria
-Numbered behaviors, each checkable by a test, with the layer whose test proves it.
 - AC1. A new lead can be assigned to a lawyer: POST /v1/leads/{leadId}/assign → 200, status
   "assigned". Test: usecase + httpapi.
 - AC2. Assigning a lead that isn't new → 409 problem `lead.not_assignable`; nothing changes.
   Test: entity + httpapi.
 
-## Scope
-- In: what this plan changes.
-- Out: what it deliberately leaves out, and where that goes.
-
-## Open questions
-Anything the request, docs and code don't settle, each with options and a recommendation.
-
-## Decisions
-Answers to the questions and choices made while planning: reason, who, date. Hard-to-reverse
-ones also get an ADR (the architect agent drafts it).
-
-## Steps
-Each step: what changes, in which files, the test that proves it, how to run that test, and the
-criteria it covers. Tick the box in the change that implements the step.
 - [ ] 1. Entity + use case — internal/leads/entity: Lead.Assign ("only a new lead");
   internal/leads/usecase: AssignLead{leads}.Handle via leads.Update. Test: lead_test.go table;
   the use case on the fake store, conflict case included
@@ -76,9 +59,6 @@ criteria it covers. Tick the box in the change that implements the step.
   contract. Covers: AC1, AC2 (HTTP).
 - [ ] 4. Web — the cabinet action that calls the operation; the entry point comes last. Test:
   Vitest for the logic, Playwright for the journey. Covers: AC1 end to end.
-
-## Risks
-Each with likelihood, impact and mitigation.
 ```
 
 ## Rules

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Stop: before Claude finishes, look at lines added since HEAD for leftover debug output
 # (console.log in web code, fmt.Print*/println in non-test, non-cmd Go code). If any, ask
-# Claude once to remove them or say why they stay; never loop (stop_hook_active).
+# Claude once to remove them or say why they stay; never loop (stop_hook_active). Only in
+# repositories with the marker. (The verification gate is a separate Stop hook: verify-gate.sh.)
 set -u
 HOOK_INPUT=$(cat)
 . "$(dirname -- "$0")/lib.sh" || exit 0
 
 [[ "$(json_get '.stop_hook_active')" == "true" ]] && exit 0
 cwd=$(json_get '.cwd')
-[[ -n "$cwd" ]] && cd -- "$cwd" 2>/dev/null
+[[ -n "$cwd" ]] || cwd=$(ecc_project_dir)
+ecc_enabled "$cwd" || exit 0
+cd -- "$cwd" 2>/dev/null || exit 0
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 git rev-parse --verify -q HEAD >/dev/null || exit 0
 

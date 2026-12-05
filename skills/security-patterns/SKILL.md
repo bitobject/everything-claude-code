@@ -1,5 +1,5 @@
 ---
-name: security-review
+name: security-patterns
 description: Secure-by-default patterns and checklists for the Go API and the Next.js frontend — authorization in use cases, login through Russian services only (email, Yandex ID, VK ID, phone) and sessions, CSRF, anti-spam for public forms (proxy limits, honeypot, SmartCaptcha verified in Go, business limits, kill switches, one ClientIP), input limits, SQL, SSRF, webhooks, secrets, personal data, money operations, headers and dependency scanning. Use when adding auth, endpoints, forms, uploads, payments, integrations or anything that handles personal data.
 ---
 
@@ -116,7 +116,10 @@ Next.js servers, so `ClientIP` finds the same client. Nothing else interprets `X
   validator (`additionalProperties: false`, bounds on every field), invariants by entity
   constructors. Validation problems name the field and the rule, never the submitted value.
 - SQL only through sqlc parameters. Dynamic `ORDER BY`/filters map from an allow-list of enum
-  values to fixed SQL fragments; never interpolate input.
+  values to fixed SQL fragments; never interpolate input. gosec's SQL rules (G201, G202, G701)
+  know only `database/sql`; forbidigo (`.golangci.yml`) fails raw `Exec`, `Query`, `QueryRow`,
+  `SendBatch` and `CopyFrom` on a pgx pool, connection or transaction outside `platform/postgres`
+  and tests, so SQL there, and behind an interface of your own, is checked by review only.
 - Files: limit size before reading, detect type from content (`http.DetectContentType`), store
   under generated names outside any served directory, serve with `Content-Disposition: attachment`
   unless it's a known-safe image. Paths from input: `os.OpenRoot(dir)` + `root.Open(name)`.
@@ -152,7 +155,8 @@ Next.js servers, so `ClientIP` finds the same client. Nothing else interprets `X
 - Keep it out of logs, traces, metric labels, error messages, URLs, analytics events, job args,
   event payloads and third-party scripts. Log IDs instead. Mechanically: types that hold it mask
   themselves (`entity.Phone`), sloglint rejects keys like `phone` and `email`, vacuum rejects such
-  parameter names, events and job args carry IDs only.
+  parameter names. By review: events and job args carry IDs only (no check reads their fields;
+  the golden JSON tests pin the encoding, not what goes in it).
 - Derived values count too: a hash of a phone number is reversible by trying every number
   (`idempotency_keys.fingerprint` is deleted after 24 hours).
 - Mask on output where full values aren't needed (`+7******4567`); return contact details only to
@@ -196,7 +200,7 @@ fails while draining.
 
 ```bash
 cd backend && go tool govulncheck ./...              # reachable vulnerable code
-cd backend && bin/golangci-lint run ./...            # gosec, depguard, sloglint in the config
+cd backend && bin/golangci-lint run ./...            # gosec, depguard, sloglint, forbidigo (raw pgx SQL)
 make api-lint                                        # the contract's security rules
 cd web && pnpm audit --prod                          # npm advisories
 ```

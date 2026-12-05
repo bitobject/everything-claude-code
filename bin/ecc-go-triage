@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# ecc-go-triage [module-dir] : find the first thing that breaks a Go module's build, in the order in
+# which errors cascade: build -> vet -> test compilation -> go-arch-lint -> golangci-lint.
+# Stops at the first failing stage: "FAIL <stage> (...)" and the stage's first 50 output lines,
+# exit 1. Otherwise one "ok <stage>" line per stage, exit 0. The linters are the pinned binaries in
+# <module>/bin (make tools installs them); without one, its stage prints "skip <stage> (...)".
+# Module: the argument, else backend/ when it has go.mod, else the current directory.
+# LINT_FLAGS goes to golangci-lint run, as in `make lint` (e.g. --concurrency=1 when it gets killed).
+# Exit 2: usage, or no Go module there.
+set -euo pipefail
+
+usage() { echo "usage: ecc-go-triage [module-dir]    (default: backend/ if it has go.mod, else .)"; }
+bad() {
+	echo "ecc-go-triage: $*" >&2
+	usage >&2
+	exit 2
+}
+
+case $# in
+0) if [[ -f backend/go.mod ]]; then dir=backend; else dir=.; fi ;;
+1)
+	case "$1" in
+	-h | --help) usage; exit 0 ;;
+	-*) bad "unknown option: $1" ;;
+	esac
+	dir=${1%/}
+	[[ -n "$dir" ]] || dir=/
+	;;
+*) bad "one module directory at most" ;;
+esac
+[[ -d "$dir" ]] || bad "no such directory: $dir"
+[[ -f "$dir/go.mod" ]] || bad "$dir has no go.mod; pass the module directory"
+command -v go >/dev/null 2>&1 || { echo "ecc-go-triage: go is not on PATH" >&2; exit 2; }
+cd -- "$dir"
+
+out=$(mktemp "${TMPDIR:-/tmp}/ecc-go-triage.XXXXXX")
+trap 'rm -f -- "$out"' EXIT
+
+# stage <name> <command...> : run one stage; on failure print it and stop.
+stage() {
+	local name=$1 rc total
+	shift
+	if "$@" >"$out" 2>&1; then
+		echo "ok $name"
+		return 0
+	else
+		rc=$?
+	fi
+	echo "FAIL $name ($* in $dir, exit $rc)"
+	head -n 50 -- "$out"
+	total=$(wc -l <"$out")
+	if ((total > 50)); then echo "... $((total - 50)) more lines"; fi
+	exit 1
+}
+
+# pinned <name> <tool> <args...> : a stage that runs bin/<tool>, or is skipped when it isn't installed.
+pinned() {
+	local name=$1 tool=$2
+	shift 2
+	if [[ -x "bin/$tool" ]]; then
+		stage "$name" "bin/$tool" "$@"
+	else
+		echo "skip $name (not installed: make tools)"
+	fi
+}
+
+stage build go build ./...
+stage vet go vet ./...
+stage test-compile go test -count=1 -run '^$' ./...
+pinned arch go-arch-lint check
+# shellcheck disable=SC2086 # LINT_FLAGS holds several flags
+pinned lint golangci-lint run ${LINT_FLAGS:-} ./...
