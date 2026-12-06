@@ -21,6 +21,9 @@
 #         a local main has it);
 #   ask   changing a check's configuration (also .gitignore, .git/info/exclude) or deleting tests
 #         through the shell (sed -i, >, mv, rm…);
+#   ask   a command that changes the dependencies without naming go.mod or package.json (go get,
+#         go mod tidy, -mod=mod, pnpm add, npm install <pkg>…: dep_changes), unless it surely runs
+#         outside the repository;
 #   deny  for everyone: removing, moving or overwriting the marker .claude/ecc.json or a directory
 #         that holds it (also a relative ecc.json after a cd); writing a switch (ECC_GUARDS,
 #         ECC_LEAD_EDIT_LINES, ECC_STOP_GATE, disableAllHooks, enabledPlugins; \uXXXX escapes
@@ -844,6 +847,62 @@ applies_patch() {
 		END { exit !f }'
 }
 
+# dep_changes <neutral command (words)> : "<directory><TAB><what>" for each simple command that may
+# change the dependencies without naming go.mod or package.json; the directory is the one it names
+# (go -C, pnpm -C/--dir, npm --prefix, yarn --cwd, env -C), "." when none. Go: get, mod tidy (not
+# -diff), mod edit (not -json or -print), work sync, env -w with -mod=mod, and any other subcommand
+# but tool with -mod=mod (a flag, a GOFLAGS assignment in front of it or exported earlier in the
+# command); make with GOFLAGS=…-mod=mod (make hands it to its recipes). JS: pnpm
+# add|remove|rm|uninstall|update|up|upgrade|link, npm add|uninstall|rm|remove|update|up|upgrade,
+# yarn add|remove|upgrade|up, bun add|remove|rm|update, and install|i with a package (pnpm, npm,
+# bun); a plain install from the lockfile is fine.
+dep_changes() {
+	tr ';&|' '\n\n\n' <<<"$1" | awk "$AWK_START"'
+		function at(d) { if (envc != "" && d !~ /^\//) d = d == "." ? envc : envc "/" d; return d }
+		function dir(j, v) { v = $j; if (v ~ /=/) { sub(/^[^=]*=/, "", v); return v } return $(j + 1) }
+		{
+			# a redirection is not an operand (as in write_targets)
+			r = ""
+			for (j = 1; j <= NF; j++) {
+				if ($j !~ /^([0-9]*|&)?(<<?<?|>>?|>\||<>|[<>]&)/) { r = r " " $j; continue }
+				if ($j ~ /^([0-9]*|&)?(<<?<?-?|>>?|>\||<>|[<>]&)$/) j++
+			}
+			$0 = r
+			i = start(1); c = name($i); d = "."; f = 0; a = " "; sc = ""
+			mm = gf || assigns ~ /GOFLAGS=[^ ]*-mod=mod/
+			if (c == "export") { for (j = i + 1; j <= NF; j++) if ($j ~ /^GOFLAGS=.*-mod=mod/) gf = 1; next }
+			if (c == "make") { for (j = i + 1; j <= NF; j++) if ($j ~ /^GOFLAGS=.*-mod=mod/) mm = 1; f = mm }
+			if (c == "go") {
+				for (k = i + 1; k <= NF && $k ~ /^-/; k++) if ($k == "-C" || $k ~ /^-C=/) { d = dir(k); if ($k == "-C") k++ }
+				sc = $k
+				for (j = k + 1; j <= NF; j++) a = a $j " "
+				if (sc == "get") f = 1
+				else if (sc == "mod") f = ($(k + 1) == "tidy" && a !~ / --?diff /) || ($(k + 1) == "edit" && a !~ / --?(json|print) /)
+				else if (sc == "work") f = $(k + 1) == "sync"
+				else if (sc == "env") f = a ~ / --?w / && a ~ /-mod=mod/
+				else if (sc != "tool") f = mm || a ~ / --?mod(=| )mod /
+				if (sc ~ /^(mod|work|env)$/) sc = sc " " $(k + 1)
+			}
+			if (c ~ /^(pnpm|npm|yarn|bun)$/) {
+				val = "^(--filter|-F|--workspace|--registry|--loglevel|--omit|--include|--tag|--reporter|--store-dir|--cache|--cache-dir|--userconfig|--modules-dir|--virtual-store-dir|--lockfile-dir|--config)$"
+				if (c == "npm") val = val "|^-w$"
+				sc = ""; n = 0
+				for (j = i + 1; j <= NF; j++) {
+					if ($j ~ /^(-C|--dir|--prefix|--cwd)(=|$)/) { d = dir(j); if ($j !~ /=/) j++; continue }
+					if ($j ~ val) { j++; continue }
+					if ($j ~ /^-/) continue
+					if (sc == "") sc = $j; else n++
+				}
+				if (c == "pnpm") ok = "add remove rm uninstall update up upgrade link"
+				else if (c == "npm") ok = "add uninstall rm remove update up upgrade"
+				else if (c == "yarn") ok = "add remove upgrade up"
+				else ok = "add remove rm update"
+				f = (sc != "" && index(" " ok " ", " " sc " ")) || (c != "yarn" && sc ~ /^(install|i)$/ && n > 0)
+			}
+			if (f) print at(d) "\t" c " " sc
+		}'
+}
+
 main() {
 	local cmd norm neut words plain dnorm scan cwd root pd h t c rel abs base gitcmd more k ask="" limit cdcmd=0 marker x unknown
 	local kind a f b rest tg np PDIR="" pl pb re mk raw rawx="" n hp hk hm
@@ -1073,6 +1132,18 @@ main() {
 			(($? == 10)) && return 0
 		done
 	done <<<"$(write_targets "$neut")"
+
+	# 4b. What changes the dependencies without naming go.mod or package.json (dep_changes): asked
+	# unless it surely runs outside the repository (a directory it names, the end of a leading cd
+	# chain, or the session's directory when the command has no cd).
+	while IFS=$'\t' read -r t c; do
+		[[ -n "$t" && -z "$ask" ]] || continue
+		x=$PDIR
+		[[ -n "$x" || $cdcmd == 1 ]] || x=$cwd
+		if ! cd_dir "$t" "$x" || under "$REPLY" "$root"; then
+			ask="ecc: команда «$c» может изменить зависимости проекта (go.mod/go.sum или package.json): новая зависимость или версия — решение заказчика. Разрешить?"
+		fi
+	done <<<"$(dep_changes "$words")"
 
 	# 5. The lead writes code or tests through the shell, past its budget (guard-edit.sh).
 	if ecc_is_lead && limit=$(ecc_lead_limit) && ((limit > 0)) && git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then

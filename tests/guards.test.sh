@@ -995,7 +995,7 @@ r=$(reason "$(bash_cmd 'echo x > backend/internal/x/y.go')")
 [[ "$r" == *Edit* && "$r" == *Write* && "$r" == *budget* ]]; check "bash (lead): the reason says to write code with Edit or Write" $? "$r"
 for c in 'go test ./... > /tmp/out.log' 'go test ./... 2>&1 | tee /tmp/x.log' 'make generate > /dev/null 2>&1' 'go vet ./... 2> /dev/null' \
 	'echo x > docs/notes.md' 'echo x >> README.md' "sed -i 's/a b/c/' docs/plans/assign.md" "cat > docs/adr/0002-x.md <<'EOF'${NL}# x${NL}EOF" \
-	'gofmt -w backend/internal/x/x.go' 'make generate' 'go mod tidy' 'git commit -m "feat: route a > b"' \
+	'gofmt -w backend/internal/x/x.go' 'make generate' 'git commit -m "feat: route a > b"' \
 	"git add -A && git commit -F - <<EOF${NL}x > backend/internal/x/y.go${NL}EOF" 'echo x > build/out.go' 'echo x > /tmp/x.go' \
 	'git diff > /tmp/p.diff' 'echo "a > backend/internal/x/y.go"' 'cat backend/internal/x/x.go' \
 	'git merge --ff-only main' 'git checkout main' 'git switch main' 'git commit -F /tmp/msg.txt' 'git apply --check /tmp/p.diff' \
@@ -1289,6 +1289,39 @@ for c in "tee backend/x.go >/dev/null" "cp $SCR/a backend/x.go 2>/dev/null" "sed
 	"tee backend/x.go 2>&1" "cp $SCR/a $SCR/b > backend/x.go" "tee >/dev/null backend/x.go"; do
 	expect deny "bash (lead): $c (the real target is still checked)" "$(bash_cmd "$c")"
 done
+
+# --- guard-bash: commands that change the dependencies without naming go.mod or package.json ----------
+for c in 'cd backend && go get github.com/getkin/kin-openapi@v0.153.0' 'go get -tool github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen' \
+	'go -C backend get example.com/x' 'go mod tidy' 'go -C=backend mod tidy -v' 'go mod edit -require=example.com/x@v1.0.0' 'go mod edit -fmt' \
+	'go work sync' 'go build -mod=mod ./...' 'go test -mod mod ./...' 'GOFLAGS=-mod=mod go test ./...' 'GOFLAGS="-race -mod=mod" go vet ./...' \
+	'env GOFLAGS=-mod=mod go run ./cmd/api' 'export GOFLAGS=-mod=mod && go list ./...' 'go env -w GOFLAGS=-mod=mod' 'make test GOFLAGS=-mod=mod' \
+	'GOFLAGS=-mod=mod make generate' "bash -c 'cd backend && go mod tidy'" 'sh -c "go get example.com/x"' "eval 'go get example.com/x'" \
+	'time go get example.com/x' 'timeout 60 go mod tidy' '(cd backend && go get example.com/x)' 'cd backend; go get example.com/x 2>&1 | tail -n 3' \
+	'sudo go get example.com/x' '/usr/local/go/bin/go get example.com/x' 'env -C backend go mod tidy' "go mod tidy${NL}go mod verify" \
+	'pnpm add zod' 'pnpm -C web add -D vitest' 'pnpm --dir web remove zod' 'pnpm --dir=web rm zod' 'pnpm uninstall zod' 'pnpm update' \
+	'pnpm up --latest' 'pnpm upgrade zod' 'pnpm link ../lib' 'pnpm install zod' 'pnpm i zod' 'cd web && pnpm add zod' 'pnpm add zod >/dev/null 2>&1' \
+	'npm install zod' 'npm i -D zod' 'npm --prefix web install zod' 'npm add zod' 'npm uninstall zod' 'npm rm zod' 'npm remove zod' 'npm update' \
+	'npm up zod' 'yarn add zod' 'yarn remove zod' 'yarn upgrade' 'yarn up zod' 'yarn --cwd web add zod' 'bun add zod' 'bun remove zod' 'bun update'; do
+	expect ask "bash (subagent): ${c//$NL/⏎} (changes the dependencies)" "$(bash_sub "$c")"
+	expect ask "bash (lead): ${c//$NL/⏎} (changes the dependencies)" "$(bash_cmd "$c")"
+done
+# Read-only and lockfile installs stay silent; so does a command that surely runs outside the repository.
+for c in 'go list -m all' 'go list -m -versions github.com/getkin/kin-openapi' 'go mod download' 'go mod verify' 'go mod why example.com/x' \
+	'go mod graph' 'go mod tidy -diff' 'go version' 'go env GOFLAGS' 'go env' 'go tool oapi-codegen -version' 'go build ./...' 'go test -race ./...' \
+	'go mod edit -json' 'go mod edit -print' 'go mod edit -require=example.com/x@v1.0.0 -print' 'make tools' 'make generate' 'make test' \
+	'pnpm install' 'pnpm i' 'pnpm install --frozen-lockfile' 'pnpm -C web install --frozen-lockfile' 'pnpm install --filter web' 'npm ci' \
+	'npm install' 'npm i --no-audit' 'npm install --omit dev' 'yarn' 'yarn install' 'bun install' 'pnpm test' 'npm run lint' 'npx vitest' \
+	'pnpm dlx create-next-app' 'git commit -m "build: go get example.com/x, pnpm add zod"' 'echo go get example.com/x' \
+	"cd $SCR/m && go get example.com/x" "go -C $SCR/m mod tidy" "pnpm --dir $SCR/m add zod"; do
+	expect allow "bash (subagent): $c (leaves the dependencies)" "$(bash_sub "$c")"
+done
+expect allow "bash (subagent, cwd outside the repository): go mod tidy" "$(CLAUDE_PROJECT_DIR="$R" cwd_out 'go mod tidy' a1)"
+expect ask "bash (subagent, cwd outside the repository): cd <project>/backend && go get" \
+	"$(CLAUDE_PROJECT_DIR="$R" cwd_out "cd $R/backend && go get example.com/x" a1)"
+expect deny "bash (subagent): go mod tidy, then rm the ledger (a deny wins)" "$(bash_sub 'go mod tidy && rm -rf .git/ecc')"
+out=$(bash_sub 'cp /tmp/x backend/go.mod && go mod tidy')
+[[ "$(reason "$out")" == *"меняет backend/go.mod через shell"* ]]
+check "bash (subagent): cp into go.mod, then go mod tidy keeps the first ask" $? "$out"
 
 echo "--- $pass passed, $fail failed"
 [[ $fail == 0 ]]
