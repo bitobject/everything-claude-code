@@ -369,5 +369,69 @@ grep -qx '## Scanners (the gate and CI run them)' "$sp" && ! grep -q 'in the rev
 	grep -q '^cd web && pnpm audit --prod .*# .*not in the gate: the security review runs it$' "$sp"
 check "security-patterns: the scanners belong to the gate and CI; the review runs only pnpm audit" $?
 
+# --- the review command (ecc-review-flow.md, AC15, AC16) -----------------------------------------
+# Whole sentences, not words: a step that names the right things with the opposite meaning fails.
+cr="$ROOT/commands/code-review.md" V='`${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify'
+pre=$(sed -n '/^1\. /q;p' "$cr" | tr -s '[:space:]' ' ')
+[[ "$pre" == *'For a PR, the review needs the PR'"'"'s tree: the ledger, the route, the reviewers'"'"' reads and probes see the working tree.'* &&
+	"$pre" == *'When `git rev-parse HEAD` is not `gh pr view <number> --json headRefOid -q .headRefOid`, check the PR out first (`gh pr checkout <number>`); with uncommitted work in the tree, ask the user first. After step 5, switch back to the branch you were on. Then steps 1-5 work as written.'* ]]
+check "code-review: before step 1, a PR is checked out when HEAD is not its head, after asking if work is uncommitted, and the branch comes back after step 5" $? "$pre"
+s=$(step "$cr" 1)
+[[ "$s" == "Run $V status\`. On \`NOT VERIFIED\`, run $V full\` once, yourself, before any reviewer starts, and read the status again. Not when the status says the last \`full\` or \`pre-pr\` run on this tree was FAIL or PARTIAL: that run is the gate. Not for a change of documents only (step 2): \`make docs-check\`, and \`ecc-plan check\` for a plan. A FAIL is fixed first: no review until the gate is green. With a PARTIAL the reviewers get the status as it is."* &&
+	$(grep -c 'ecc-verify full' "$cr") == 1 ]]
+check "code-review step 1 reads ecc-verify status and runs ecc-verify full once, before the reviewers, when not verified; not again after a FAIL or PARTIAL on this tree, not for documents only" $? "$s"
+# The one gate run is step 1's; no other gate command or alias anywhere in the command.
+L=$(grep -n 'ecc-verify full' "$cr" | cut -d: -f1) a=$(grep -n '^1\. ' "$cr" | cut -d: -f1) b=$(grep -n '^2\. ' "$cr" | cut -d: -f1)
+out=$(rp outside "$cr" "${GATE[@]}" "${GATE_ALIASES[@]}" | grep -v -e '^no block$' -e "^${L:-x}: ")
+[[ -n "$L" && -n "$a" && -n "$b" && "$L" -ge "$a" && "$L" -lt "$b" && -z "$out" ]]
+check "code-review: no gate command but step 1's ecc-verify full" $? "$(tr '\n' ' ' <<<"$out")"
+s=$(step "$cr" 2)
+[[ "$s" == 'Run `${CLAUDE_PLUGIN_ROOT}/bin/ecc-review-route [<range>] --plan <plan.md> --step <n>`'* &&
+	"$s" == *'from the project root, or with an absolute `--plan`: the plan'"'"'s path is read from the current directory.'* &&
+	"$s" == *'a PR: `gh pr diff <number> --name-only` on stdin with `--paths`; a path: its changed and new files on stdin with `--paths`.'* &&
+	"$s" == *'When its note starts with `# review: full — last step of the plan` (a `; marked: <reason>` may follow), the step ends the plan'"'"'s slice: run the script again with the range of the whole slice, as `ecc-review-route <base> --plan <plan.md> --step <n>`, `<base>` = the commit before the plan'"'"'s first step (one commit is diffed against the working tree, so uncommitted work counts),'* &&
+	"$s" == *"and give the reviewers that range and every acceptance criterion of the plan, not only the step's."* &&
+	"$s" == *'Exit 1 means no route'*'never fall back to a team of your own.'* &&
+	"$s" == *'`# no changed paths` is not a passed review: check the range. `# documents only` gets no reviewer: run the documents check (`make docs-check`).' ]]
+check "code-review step 2 runs ecc-review-route with the plan and the step; on the last step of a plan, the range of the whole slice and every criterion of the plan" $? "$s"
+s=$(step "$cr" 3)
+[[ "$s" == 'Start the reviewers it names, exactly those.'* &&
+	"$s" == *'Run them in parallel, but at most two of `go-reviewer`, `database-reviewer` and `security-reviewer` at a time'* &&
+	"$s" == *'A `Missing specialist:` line from `code-reviewer` is yours to decide: run that reviewer as well, or say in the report why not.' ]]
+check "code-review step 3 runs the named reviewers, at most two of the Go ones at a time; a missing specialist is run or the report says why not" $? "$s"
+[[ "$s" == *"Each brief gives the team (the script's lines), the changed paths the script read (new files included), the plan path, the step and its acceptance criteria (on the last step: every criterion of the plan), the range, the status output from step 1, who does the plan check — \`code-reviewer\` when it is in the team, otherwise the language reviewer (\`go-reviewer\`, \`typescript-reviewer\`) — and this line: \"If your \`ecc-verify status\` differs from the brief's only by a test file you didn't write (another reviewer's probe), take the brief's status, name that file and probe as usual.\""* ]]
+check "code-review step 3: each brief gives the team, the changed paths, the plan, the step and its criteria, the range, the status and who does the plan check" $? "$s"
+s=$(step "$cr" 4)
+[[ "$s" == *'Start with the plan check'* &&
+	"$s" == *'- `Later: step <n>`: one line added to the text of step n in the plan;'* &&
+	"$s" == *"- \`Later: stage <stage>\`: one line where the project's \`CLAUDE.md\` says (a line that names a plan rather than a stage goes into that plan);"* &&
+	"$s" == *'- `Noticed:`: a list of its own, defects that existed before the change, not findings of it;'* &&
+	"$s" == *'- a probe a finding names under `NOT VERIFIED`: you run it after the gate;'* &&
+	"$s" == *"- a \`Guard:\` other than \`none\`: the fix brief requires that guard in the same edit as the fix (a change to a check's config goes through the hook's question to the user), and the plan's \`Risks\` keeps one line for the finding, not its text."* ]]
+check "code-review step 4: Later lines go into the step's text, the guard into the fix brief, one line stays in the plan" $? "$s"
+s=$(step "$cr" 5) s6=$(step "$cr" 6)
+[[ "$s" == "Run $V status\` again: reviewers change nothing but their probes, so a path it names that step 1 didn't is a probe file left behind. That holds after a VERIFIED status in step 1; after a PARTIAL the status lists every code path changed since the last pass (eight at most), so there the leftover is a test file in \`git status --short\` that the change doesn't contain. Delete it (the hook asks the user) and say so in the report."* && -z "$s6" ]]
+check "code-review step 5 reads the status again (after a PARTIAL, the leftover probe comes from git status); the command has five steps" $? "$s"
+[[ "$s" == *' Edit nothing but what steps 4 and 5 name: the `Later:` lines, the `Risks` line, a probe file left behind. Fix findings only when the user asks.' ]]
+check "code-review ends with what it may edit: the Later lines, the Risks line, a leftover probe" $? "$s"
+d=$(grep -m1 '^description:' "$cr") h=$(grep -m1 '^argument-hint:' "$cr")
+[[ "$d" == *'with the reviewers ecc-review-route names'* && "$d" != *'across contract, Go, SQL, web and security'* && "$h" == *'step <n>'* ]]
+check "/ecc:code-review: the description takes the team from ecc-review-route; the argument hint names the step" $? "$d | $h"
+cw="$ROOT/agents/code-reviewer.md"
+out=$(grep -n -i -E 'entry point|Specialists to run|which specialists|route the specialist|which specialist reviewers' "$cw")
+s=$(step "$cw" 5)
+[[ -z "$out" && "$s" == 'The team is not yours to choose: `ecc-review-route` named it, and the caller ran it.'* &&
+	"$s" == *'add one line `Missing specialist: <reviewer> — <path:line and the concrete reason>`; the lead decides.'* ]] &&
+	grep -qE '^Missing specialist: [a-z-]+ — [^ ]+:[0-9]+ — .+' "$cw"
+check "code-reviewer: no entry point, no Specialists to run, may name a missing specialist" $? "$out | $s"
+gr="$ROOT/commands/go-review.md" d=$(grep -m1 '^description:' "$ROOT/commands/go-review.md")
+out=$(rp outside "$gr" "${GATE[@]}" "${GATE_ALIASES[@]}" | grep -v '^no block$')
+t=$(tr -s '[:space:]' ' ' <"$gr")
+[[ "$d" != *vet* && "$d" != *lint* && -z "$out" &&
+	"$t" == *'Follow `/ecc:code-review` (`${CLAUDE_PLUGIN_ROOT}/commands/code-review.md`) as a whole (how it finds the plan, its five steps, its closing rule); one difference in step 2:'* &&
+	"$t" == *'`${CLAUDE_PLUGIN_ROOT}/bin/ecc-review-route` gets the changed paths under `backend/`'* &&
+	"$t" == *'The team is the reviewers it names, exactly those'* && "$t" == *'`code-reviewer` for a module boundary or a full review; without `code-reviewer`, `go-reviewer` does the plan check'* ]]
+check "/ecc:go-review: /ecc:code-review as a whole, the team from ecc-review-route, no promise of vet or linter output" $? "$d | $out"
+
 echo "--- $pass passed, $fail failed"
 [[ $fail == 0 ]]
