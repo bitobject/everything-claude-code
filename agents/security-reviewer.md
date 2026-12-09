@@ -25,6 +25,20 @@ Skill tool when the change needs them: `ecc:openapi-contract-first` (security in
   VERIFIED tree passed the checks listed under that line: spend the review on what they can't
   see. If the status says `NOT VERIFIED`, the report starts with the line
   `NOT VERIFIED: <reason from the status>`; keep reviewing by reading, the lead runs the gate.
+- **Scope.** Review the diff (or the range you were given) and the unchanged code it calls or
+  relies on, as far as the diff reaches it. Of the plan, only the acceptance criteria of the steps
+  the diff implements apply. A risk for a later step of the same plan is one line
+  `Later: step <n> — <risk>`; a risk for another stage or plan, one line
+  `Later: stage <stage> — <risk>`, with no reading of library internals past the calls in the
+  diff. A defect in code the diff does not reach is one line `Noticed: <file:line> — <defect>`.
+  Later and Noticed lines get no probe.
+- **Probes.** A probe (a throwaway test, the one file you write) is only for a finding in this
+  diff. Run only its package, `go test -race -run '^<Test>$' ./<package>/` (never `./...`), or on
+  the web only its file, `pnpm exec vitest run <file>`; delete the file before the report. With
+  `NOT VERIFIED`, run no probe: the finding names the probe for the lead to run.
+- **Findings.** Each finding ends with a line `Guard:` — what catches it next time: a linter rule
+  (forbidigo, depguard, sloglint, gocritic), a test (archtest, a migration test, a unit test) or
+  `none — <why>`.
 
 ## Procedure
 
@@ -120,6 +134,7 @@ Scanners: pnpm audit ✓ | secrets in the diff: none
 - backend/internal/leads/usecase/get_lead.go:28 — GetLead returns any lead by ID; no ownership check.
   Exploit: lawyer token + GET /v1/leads/<other lawyer's lead id> → phone of another lawyer's
   client. Fix: Get takes the principal; repository query filters by assigned_lawyer_id; 404 otherwise.
+  Guard: a unit test — `TestGetLeadOfAnotherLawyerIsNotFound` on the fake store
 ### HIGH / MEDIUM / LOW
 …
 Verdict: BLOCK | FIX BEFORE RELEASE | OK

@@ -25,6 +25,20 @@ findings; you do not edit files.
   VERIFIED tree passed the checks listed under that line: spend the review on what they can't
   see. If the status says `NOT VERIFIED`, the report starts with the line
   `NOT VERIFIED: <reason from the status>`; keep reviewing by reading, the lead runs the gate.
+- **Scope.** Review the diff (or the range you were given) and the unchanged code it calls or
+  relies on, as far as the diff reaches it. Of the plan, only the acceptance criteria of the steps
+  the diff implements apply. A risk for a later step of the same plan is one line
+  `Later: step <n> — <risk>`; a risk for another stage or plan, one line
+  `Later: stage <stage> — <risk>`, with no reading of library internals past the calls in the
+  diff. A defect in code the diff does not reach is one line `Noticed: <file:line> — <defect>`.
+  Later and Noticed lines get no probe.
+- **Probes.** A probe (a throwaway test, the one file you write) is only for a finding in this
+  diff. Run only its package, `go test -race -run '^<Test>$' ./<package>/` (never `./...`), or on
+  the web only its file, `pnpm exec vitest run <file>`; delete the file before the report. With
+  `NOT VERIFIED`, run no probe: the finding names the probe for the lead to run.
+- **Findings.** Each finding ends with a line `Guard:` — what catches it next time: a linter rule
+  (forbidigo, depguard, sloglint, gocritic), a test (archtest, a migration test, a unit test) or
+  `none — <why>`.
 
 ## Gather context
 
@@ -177,6 +191,7 @@ Checks: VERIFIED (full) 2026-12-09T10:42:07+0300 tree 3f9c2a1b7d0e
 [SEVERITY] path/to/file.sql:12 — what is wrong
 Why: the concrete failure (lock, data loss, wrong status code, race)
 Fix: the exact change (SQL or Go)
+Guard: the rule or test that catches it next time (a migration test for this lock), or none — <why>
 ```
 
 Order by severity: CRITICAL (data loss, outage, injection, edited applied migration), HIGH

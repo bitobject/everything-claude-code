@@ -185,7 +185,8 @@ GATE_ALIASES=('make (test|vet|lint|arch|vuln|fix-check)(?![\w-])' 'pnpm (check|l
 # rp <mode> <file> [patterns...] : the `## Review protocol` section, from its heading to the next `## `
 # heading. Modes: count (of such headings), block (its text), missing (each pattern the block doesn't
 # match), unforbidden (each pattern the block's sentence that starts with `Never run` doesn't match),
-# outside (`<line>: <pattern>` for each match outside the block; "no block" without one).
+# outside (`<line>: <pattern>` for each match outside the block; "no block" without one), item (the
+# bullet that starts with `- **<first pattern>.**`, up to the next bullet, on one line).
 rp() {
 	python3 -I -c '
 import re, sys
@@ -200,6 +201,9 @@ end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## "
 block = "\n".join(lines[start:end]).strip()
 if mode == "block":
     print(block)
+elif mode == "item":
+    m = re.search(r"^- \*\*%s\.\*\* .*?(?=^- \*\*|\Z)" % re.escape(pats[0]), block, re.S | re.M)
+    print(" ".join(m.group(0).split()) if m else "")
 elif mode == "missing":
     print("\n".join(p for p in pats if not re.search(p, block)))
 elif mode == "unforbidden":
@@ -258,6 +262,94 @@ for a in "${REVIEWERS[@]:1}"; do
 done
 [[ "$first" == *$'\n'* && ${#differ[@]} == 0 ]]
 check "reviewers: the block is identical in the six definitions" $? "differs from ${REVIEWERS[0]}: ${differ[*]-}"
+
+# --- the subject of the review, probes, Guard and the plan check (ecc-review-flow.md, AC12–AC14) --
+# example <mode> <file> : the report example, the first fenced block with a `Checks: VERIFIED` line.
+# Modes: after-checks (the line after `Checks:`), guards (each concrete finding, not a `…` placeholder,
+# that doesn't end with its own `Guard: <rule or test>` or `Guard: none — <why>` line; "no finding"
+# without one). A finding starts with `[SEVERITY] ` or `- path:line `; a `- ` finding goes on over
+# indented lines, a `[…]` one over the lines up to a blank line or a heading.
+example() {
+	python3 -I -c '
+import re, sys
+mode, lines = sys.argv[1], open(sys.argv[2], encoding="utf-8").read().split("\n")
+fences, cur, inside = [], [], False
+for line in lines:
+    if line.lstrip().startswith("```"):
+        if inside:
+            fences.append(cur)
+            cur = []
+        inside = not inside
+    elif inside:
+        cur.append(line)
+rep = next((f for f in fences if any(l.startswith("Checks: VERIFIED") for l in f)), [])
+if mode == "after-checks":
+    i = next((i for i, l in enumerate(rep) if l.startswith("Checks: ")), len(rep))
+    print(rep[i + 1] if i + 1 < len(rep) else "")
+    sys.exit(0)
+start = re.compile(r"^(- )?\[[A-Z]+\] |^- \S+:\d+ ")
+found, bad, i = 0, [], 0
+while i < len(rep):
+    if not start.match(rep[i]):
+        i += 1
+        continue
+    dash, j = rep[i].startswith("- "), i + 1
+    while j < len(rep) and rep[j].strip() and not start.match(rep[j]) and not rep[j].startswith("#") \
+            and (not dash or rep[j][:1].isspace()):
+        j += 1
+    if start.sub("", rep[i]).strip() != "…":
+        found += 1
+        m = re.match(r"Guard: (\S.*)$", rep[j - 1].strip())
+        if j - 1 == i or not m or (m.group(1).startswith("none") and not m.group(1).startswith("none — ")):
+            bad.append("%s ends with %s" % (rep[i][:40], rep[j - 1].strip()[:40]))
+    i = j
+print("\n".join(bad) if found else "no finding")
+' "$1" "$2"
+}
+probe_cmd="go test -race -run '^<Test>\$' ./<package>/"
+for a in "${REVIEWERS[@]}"; do
+	f="$ROOT/agents/$a.md"
+	s=$(rp item "$f" Scope)
+	[[ "$s" == *'Review the diff (or the range you were given) and the unchanged code it calls or relies on, as far as the diff reaches it. Of the plan, only the acceptance criteria of the steps the diff implements apply.'* ]]
+	check "$a: the block bounds the review to the diff and the code it reaches; of the plan, its steps' criteria" $? "$s"
+	[[ "$s" == *'A risk for a later step of the same plan is one line `Later: step <n> — <risk>`;'* &&
+		"$s" == *'a risk for another stage or plan, one line `Later: stage <stage> — <risk>`, with no reading of library internals past the calls in the diff.'* &&
+		"$s" == *' A defect in code the diff does not reach is one line `Noticed: <file:line> — <defect>`.'* &&
+		"$s" == *' Later and Noticed lines get no probe.'* ]]
+	check "$a: Later lines for a later step and another stage, Noticed for code the diff doesn't reach, no probe for them" $? "$s"
+	p=$(rp item "$f" Probes)
+	[[ "$p" == *'A probe (a throwaway test, the one file you write) is only for a finding in this diff.'* &&
+		"$p" == *"Run only its package, \`$probe_cmd\` (never \`./...\`), or on the web only its file, \`pnpm exec vitest run <file>\`; delete the file before the report."* &&
+		"$p" == *'With `NOT VERIFIED`, run no probe: the finding names the probe for the lead to run.'* ]]
+	check "$a: probes (-race, one package or one vitest file) only for findings in this diff" $? "$p"
+	g=$(rp item "$f" Findings)
+	[[ "$g" == *'Each finding ends with a line `Guard:` — what catches it next time: a linter rule (forbidigo, depguard, sloglint, gocritic), a test (archtest, a migration test, a unit test) or `none — <why>`.'* ]]
+	check "$a: the block ends each finding with Guard: a linter rule, a test or none — why" $? "$g"
+	out=$(example guards "$f")
+	[[ -z "$out" ]]; check "$a: the report example has a Guard line" $? "$(tr '\n' ';' <<<"$out")"
+done
+for a in go-reviewer typescript-reviewer; do
+	f="$ROOT/agents/$a.md"
+	s1=$(step "$f" 1) after=$(example after-checks "$f")
+	[[ "$s1" == *'The plan check is yours unless the caller says `code-reviewer` does it; the `Plan:` line of the report, right after `Checks:`, gives its result:'* &&
+		"$s1" == *'- code changed against a plan still in `draft` → HIGH'* &&
+		"$s1" == *'- each acceptance criterion of the step: met (a test at the layer the plan names would fail without the change), not met or not tested → HIGH, or not about this change;'* &&
+		"$s1" == *"- a change no step covers, or a step done differently from the plan → finding (HIGH if it touches the contract, a migration, money or personal data); the fix is the plan updated with the user's OK or the code brought back to the plan."* &&
+		"$after" =~ ^Plan:\ docs/plans/[a-z0-9-]+\.md,\ step\ [0-9]+\ —\ .+$ ]]
+	check "$a: the plan check is its own unless code-reviewer does it (draft → HIGH, criteria with their tests, scope) and the Plan line" $? "after Checks: $after"
+	text=$(tr -s '[:space:]' ' ' <"$f")
+	[[ "$text" == *'No `Plan:` line when `code-reviewer` does the plan check; without a plan it says `none` and why.'* &&
+		"$text" != *'The `Plan:` line only when'* ]]
+	check "$a: the report leaves the Plan line out only when code-reviewer does the plan check" $?
+done
+vac="$ROOT/skills/go-clean-architecture/reference/api/vacuum.yaml"
+rules=$(grep -oP '^\s*Guard: vacuum — .* of `\K[a-z0-9-]+(?=`)' "$ROOT/agents/code-reviewer.md")
+missing=$(for r in $rules; do grep -q "^  $r:\$" "$vac" || echo "$r"; done)
+[[ -n "$rules" && -z "$missing" ]]
+check "code-reviewer: the vacuum rule its example's Guard names is a rule of the reference vacuum.yaml" $? "rules: ${rules:-none}; missing: $missing"
+out=$(grep -n 'revalidateTag(tag)' "$ROOT/agents/typescript-reviewer.md")
+[[ -z "$out" ]]
+check "typescript-reviewer: no example finding of what tsc already rejects (one-argument revalidateTag)" $? "$out"
 cmds=$(fence "$ROOT/agents/security-reviewer.md" Procedure)
 [[ $(wc -l <<<"$cmds") == 2 ]] && grep -qx 'cd web && pnpm audit --prod' <<<"$cmds" &&
 	grep -q '^git diff HEAD | grep .*PRIVATE KEY' <<<"$cmds"
@@ -270,6 +362,8 @@ scope=$(awk '/^## /{f = ($0 == "## Scope first"); next} f' "$ROOT/agents/seo-spe
 [[ "$scope" == *'live check or a programmatic content review'* && "$scope" == *'`Checks:` line speaks only for the local'* &&
 	"$scope" == *'`NOT VERIFIED`'* ]]
 check "seo-specialist: in a live check or a content review the Checks line is about the local tree only" $?
+[[ "$scope" == *'In a site audit, a live check or a programmatic content review the subject is what the caller named, not a diff: the Scope item bounds a change review.'* ]]
+check "seo-specialist: in a site audit, a live check or a content review the subject is what the caller named, not a diff" $?
 sp="$ROOT/skills/security-patterns/SKILL.md"
 grep -qx '## Scanners (the gate and CI run them)' "$sp" && ! grep -q 'in the review)' "$sp" &&
 	grep -q '^cd web && pnpm audit --prod .*# .*not in the gate: the security review runs it$' "$sp"

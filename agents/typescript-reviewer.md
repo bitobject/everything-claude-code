@@ -30,13 +30,34 @@ problems), `ecc:seo` (indexable pages).
   VERIFIED tree passed the checks listed under that line: spend the review on what they can't
   see. If the status says `NOT VERIFIED`, the report starts with the line
   `NOT VERIFIED: <reason from the status>`; keep reviewing by reading, the lead runs the gate.
+- **Scope.** Review the diff (or the range you were given) and the unchanged code it calls or
+  relies on, as far as the diff reaches it. Of the plan, only the acceptance criteria of the steps
+  the diff implements apply. A risk for a later step of the same plan is one line
+  `Later: step <n> — <risk>`; a risk for another stage or plan, one line
+  `Later: stage <stage> — <risk>`, with no reading of library internals past the calls in the
+  diff. A defect in code the diff does not reach is one line `Noticed: <file:line> — <defect>`.
+  Later and Noticed lines get no probe.
+- **Probes.** A probe (a throwaway test, the one file you write) is only for a finding in this
+  diff. Run only its package, `go test -race -run '^<Test>$' ./<package>/` (never `./...`), or on
+  the web only its file, `pnpm exec vitest run <file>`; delete the file before the report. With
+  `NOT VERIFIED`, run no probe: the finding names the probe for the lead to run.
+- **Findings.** Each finding ends with a line `Guard:` — what catches it next time: a linter rule
+  (forbidigo, depguard, sloglint, gocritic), a test (archtest, a migration test, a unit test) or
+  `none — <why>`.
 
 ## Workflow
 
 1. **Scope.** PR: `git diff --name-only "$(git merge-base HEAD origin/<base>)"...HEAD -- web/` (get the base from
    `gh pr view --json baseRefName` when available; never assume `main`). Local: `git diff --staged` then `git diff`.
-   If no `web/` files changed, say so and stop. When the caller names a plan file (`docs/plans/<slug>.md`), also check
-   the change against its acceptance criteria and report each unmet one as HIGH.
+   If no `web/` files changed, say so and stop. When the caller names a plan (`docs/plans/<slug>.md`), read it. The
+   plan check is yours unless the caller says `code-reviewer` does it; the `Plan:` line of the report, right after
+   `Checks:`, gives its result:
+   - code changed against a plan still in `draft` → HIGH (the user hasn't said "go");
+   - each acceptance criterion of the step: met (a test at the layer the plan names would fail without the change),
+     not met or not tested → HIGH, or not about this change;
+   - a change no step covers, or a step done differently from the plan → finding (HIGH if it touches the contract, a
+     migration, money or personal data); the fix is the plan updated with the user's OK or the code brought back to
+     the plan.
 2. **What the gate checked.** Types, ESLint, Prettier and knip ran on all of `web/`. ESLint enforces
    the boundaries, `strictTypeChecked` (any, `!`, `@ts-ignore`, promises, exhaustive switches, deprecated APIs),
    jsx-a11y, `no-console` and the Next.js 16 block (old APIs, route segment config, `cookies()`/`headers()` directly
@@ -182,6 +203,7 @@ For a full SEO audit, recommend running the `seo-specialist` agent (you can't st
 ```
 ## TypeScript review: <scope> (<N> files)
 Checks: VERIFIED (full) 2026-12-09T10:42:07+0300 tree 3f9c2a1b7d0e
+Plan: docs/plans/lead-form.md, step 2 — AC3 met (lead-form.test.tsx: keeps the input); AC4 not met (HIGH)
 
 ### CRITICAL
 [CRITICAL] Server module imported into a Client Component
@@ -189,12 +211,15 @@ File: web/src/features/leads/components/lead-form.tsx:4
 Issue: imports `@/lib/api/server`, which reads API_INTERNAL_URL; the build fails on `server-only`, and without that
 guard the internal URL would ship to the browser.
 Fix: call the `submitLead` Server Action; keep `lib/api/server.ts` server-only.
+Guard: none — `import 'server-only'` in `lib/api/server.ts` already fails the build
 
 ### HIGH
-[HIGH] One-argument revalidateTag
+[HIGH] Every webhook expires the tag at once
 File: web/src/app/internal/revalidate/route.ts:21
-Issue: `revalidateTag(tag)` is deprecated and expires immediately; every page using the tag re-renders on the next hit.
-Fix: `revalidateTag(tag, 'max')`, or `{ expire: 0 }` only for removals.
+Issue: `revalidateTag(tag, { expire: 0 })` runs for content updates too; the next request to every page using the
+tag blocks on the API instead of getting the stale page while it refreshes.
+Fix: `revalidateTag(tag, 'max')` for updates, `{ expire: 0 }` only for removals.
+Guard: a unit test — `route.test.ts` asserts the `'max'` profile for an update
 
 ### MEDIUM
 …
@@ -202,8 +227,9 @@ Fix: `revalidateTag(tag, 'max')`, or `{ expire: 0 }` only for removals.
 Verdict: BLOCK | APPROVE WITH WARNINGS | APPROVE
 ```
 
-Group by severity, most important first. Always give `path:line`, quote the offending code when it helps, explain
-the consequence in one sentence, and give a concrete fix. If a section has no findings, omit it.
+No `Plan:` line when `code-reviewer` does the plan check; without a plan it says `none` and why. Group by severity,
+most important first. Always give `path:line`, quote the offending code when it helps, explain the consequence in
+one sentence, and give a concrete fix. If a section has no findings, omit it.
 
 ## References
 
