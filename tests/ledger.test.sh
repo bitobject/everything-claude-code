@@ -279,10 +279,29 @@ done
 printf 'package x\n\nfunc I() {}\n' >"$R/backend/internal/x/i.go"
 out=$(stop s1 'Done.' '"background_tasks":[{"type":"shell","status":"running","command":"ecc-verify full"}]'); [[ -z "$out" ]]
 check "gate: a verification running in the background → may stop" $? "$out"
+bg() { printf '"background_tasks":[{"type":"shell","status":"running","command":%s}]' "$(json_string "$1")"; }
+for c in 'ecc-verify' '/opt/ecc/bin/ecc-verify full 2>&1 | tail -n 40' 'GOMEMLIMIT=600MiB ecc-verify quick' 'ecc-verify pre-pr' \
+	'ecc-verify status && ecc-verify full'; do
+	out=$(stop s1 'Done.' "$(bg "$c")"); [[ -z "$out" ]]
+	check "stop gate: a background $c still is a running check" $? "$out"
+done
+for c in 'ecc-verify status' '/opt/ecc/bin/ecc-verify status 2>&1 | head -n 5'; do
+	rm -f "$SD/sessions/s1.blocked"
+	out=$(stop s1 'Done.' "$(bg "$c")"); [[ "$(ctx "$out")" == *"ecc verification gate"* ]]
+	check "stop gate: a background $c is not a running check" $? "$out"
+done
+rm -f "$SD/sessions/s1.blocked"
 verify full >/dev/null
 out=$(stop s1 'Done.'); [[ -z "$out" ]]; check "gate: a full pass on this tree → may stop" $? "$out"
 printf '# doc\n' >"$R/docs/after.md"
 out=$(stop s1 'Done.'); [[ -z "$out" ]]; check "gate: documents changed after the pass → still verified" $? "$out"
+# One name with a newline in it stays one path (D21): x.md⏎docs/evil.go is Go code, not two documents.
+evil="$R/x.md"$'\n'"docs"
+mkdir -p "$evil" && printf 'package docs\n' >"$evil/evil.go"
+out=$(stop s1 'Done.'); c=$(ctx "$out")
+[[ "$c" == *"ecc verification gate"* && "$c" == *"evil.go"* ]]
+check "stop gate: a file named x.md<NL>docs/evil.go is code, not a document" $? "$out"
+rm -rf -- "$evil" "$SD/sessions/s1.blocked"
 printf 'package x\n\nfunc J() {}\n' >"$R/backend/internal/x/j.go"
 touch "$R/FAIL" && verify full >/dev/null
 out=$(stop s1 'Done.'); c=$(ctx "$out")

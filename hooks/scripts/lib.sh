@@ -197,6 +197,7 @@ ecc_is_check_config() {
 	esac
 	case "$1" in
 	.git/info/exclude | */.git/info/exclude) return 0 ;; # ignore rules decide what the lead's budget counts
+	.claude/review-routes.tsv | */.claude/review-routes.tsv) return 0 ;; # who reviews login and money code
 	esac
 	case "${1##*/}" in
 	.gitignore | .golangci.yml | .golangci.yaml | .go-arch-lint.yml | .squawk.toml | vacuum.yaml | tools.lock | Makefile | \
@@ -611,7 +612,8 @@ ecc_head_tree() {
 
 # ecc_code_changes <dir> <tree-a> <tree-b> : the paths that differ between two trees, apart from
 # documents and logs (*.md, *.log, docs/, .claude/), which need no verification. Paths come
-# unquoted (core.quotePath off), so a document with a non-ASCII name is still a document. When git
+# unquoted (core.quotePath off), so a document with a non-ASCII name is still a document; a newline
+# inside a name becomes ?, so x.md<NL>docs/a.go stays one path and is code, not two documents. When git
 # can't compare the trees (one is gone), it prints "(unknown changes)": unknown never passes for
 # unchanged.
 ecc_code_changes() {
@@ -619,7 +621,7 @@ ecc_code_changes() {
 	[[ "$2" == "$3" ]] && return 0
 	out=$(
 		set -o pipefail
-		ecc_git "$1" -c core.quotePath=false diff-tree -r -z --name-only --no-renames "$2" "$3" 2>/dev/null | tr '\0' '\n'
+		ecc_git "$1" -c core.quotePath=false diff-tree -r -z --name-only --no-renames "$2" "$3" 2>/dev/null | tr '\n\0' '?\n'
 	) || {
 		printf '%s\n' "(unknown changes)"
 		return 0

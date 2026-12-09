@@ -112,8 +112,10 @@ gate() {
 		[[ -n "$accepted" ]] || accepted=$(ecc_head_tree "$root") # the plugin came in mid-session
 		ecc_status_refresh "$root" "$sd" "$tree" >/dev/null
 		[[ "$tree" == "$accepted" ]] && return 0
-		# a verification running in the background will wake Claude up when it ends
-		if json_each '.background_tasks' command | grep -Eq 'ecc-verify|make( -C [^ ]+)? (check|ci)\b'; then
+		# a verification running in the background will wake Claude up when it ends (ecc-verify status
+		# only reads the ledger, so it doesn't count)
+		if json_each '.background_tasks' command | sed -E 's/ecc-verify[[:space:]]+status([^[:alnum:]_-]|$)/\1/g' |
+			grep -Eq 'ecc-verify|make( -C [^ ]+)? (check|ci)\b'; then
 			return 0
 		fi
 		msg=$(verdict "$accepted" "$(json_get '.last_assistant_message')" "$sd/sessions/$sid.blocked" 2)

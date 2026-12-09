@@ -105,6 +105,10 @@ for f in backend/.golangci.yml backend/.go-arch-lint.yml backend/.squawk.toml ap
 done
 expect allow "edit: ordinary code" "$(edit "$R/backend/internal/x/x.go" 'a' 'b')"
 expect allow "edit: a document" "$(edit "$R/docs/plans/assign.md" 'a' 'b')"
+# The review routes decide who reviews the code of login and money (D19).
+expect ask "guard-edit: an edit of .claude/review-routes.tsv asks" "$(edit "$R/.claude/review-routes.tsv" 'a' 'b')"
+expect ask "guard-edit: a write of .claude/review-routes.tsv under a directory asks" \
+	"$(write "$R/web/.claude/review-routes.tsv" $'security-reviewer\tauth\tweb/src/auth/*\n')"
 
 # --- guard-edit: assertions in existing tests ----------------------------------------------
 expect ask "edit: removes a Go assertion" "$(edit "$R/backend/internal/x/x_test.go" $'\tif F() != 1 {\n\t\tt.Fatalf("F() = %d, want 1", F())\n\t}' '')"
@@ -164,6 +168,10 @@ for c in "sed -i 's/x/y/' backend/.golangci.yml" 'echo "linters: {}" >> backend/
 	'mv web/tsconfig.json /tmp/' 'rm backend/internal/x/x_test.go' 'git rm web/src/a.test.ts' 'printf x > Makefile'; do
 	expect ask "bash: $c" "$(bash_cmd "$c")"
 done
+expect ask "guard-bash: a shell write to .claude/review-routes.tsv asks" \
+	"$(bash_cmd "printf 'code-reviewer\tx\t*\n' >> .claude/review-routes.tsv")"
+expect ask "guard-bash: a shell edit of .claude/review-routes.tsv under a directory asks" \
+	"$(bash_cmd "sed -i '/security-reviewer/d' web/.claude/review-routes.tsv")"
 for c in 'cat Makefile > /tmp/out.txt' 'cp backend/go.mod /tmp/go.mod.bak' 'rm -f /tmp/foo' 'go test ./... 2>&1 | tee /tmp/t.log' \
 	"sed -n '1,5p' backend/.golangci.yml" 'grep -r t.Fatal backend > /tmp/hits'; do
 	expect allow "bash: $c" "$(bash_cmd "$c")"
