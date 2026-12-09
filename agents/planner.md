@@ -33,10 +33,12 @@ jobs), `ecc:nextjs-patterns` (web).
 - Then run `${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan check docs/plans/<slug>.md` and fix every problem it
   prints (`file:line: problem`): a missing section or header line, a criterion without an id, a
   step without a number, `Test:` or `Covers:`, a criterion no step covers, a `Covers:` naming a
-  criterion that doesn't exist. A plan stopped at its open questions has no steps yet: say so.
+  criterion that doesn't exist, a malformed `Review:` line. A plan stopped at its open questions
+  has no steps yet: say so.
 - A file, not only a chat message: the user can read and edit it, it survives compaction and new
   sessions, and the reviewers check the change against it.
-- Reply with the path, the open questions and a five-line summary; not the whole plan.
+- Reply with the path, the open questions, a five-line summary and the steps marked
+  `Review: full` with their reasons; not the whole plan.
 
 The level of detail expected in criteria and steps (an example, not the format):
 
@@ -57,6 +59,7 @@ The level of detail expected in criteria and steps (an example, not the format):
   404/409 Problem, x-problem-codes); go generate and the web client; handler AssignLead; wiring
   in cmd/api/wire.go. Test: apitest.Serve with the real use case, responses checked against the
   contract. Covers: AC1, AC2 (HTTP).
+  Review: full — public API: a new operation for the cabinet.
 - [ ] 4. Web — the cabinet action that calls the operation; the entry point comes last. Test:
   Vitest for the logic, Playwright for the journey. Covers: AC1 end to end.
 ```
@@ -78,6 +81,12 @@ The level of detail expected in criteria and steps (an example, not the format):
   for users (the web entry point comes last) or behind a flag: a config value, off by default,
   that a named later step removes.
 - Breaking contract or schema changes are planned as expand → migrate → contract, across releases.
+- Mark a risky step for a full review (the full review team sees it) with one line of its own
+  under the step, the mark and the whole reason on that one line: `Review: full — <reason>`.
+  Risky: sign-in and sessions; money; personal data; migrations of existing data; a breaking or
+  new public API; cross-module flows. The reason says which and why
+  (`Review: full — money: a payment changes the balance`); `ecc-plan check` refuses a mark without
+  a reason or with any value but `full`. The last step of a plan gets the full review anyway.
 - If an open question changes the steps, stop after "Open questions" and return them; the
   questions are asked of the user, the answers go under "Decisions", then you finish the steps.
   Never fill a gap with a guess.

@@ -13,14 +13,17 @@ Use the **planner** agent to plan: $ARGUMENTS
    `CLAUDE.md` of the modules involved and the closest existing example in the codebase, then
    writes the plan to `docs/plans/<slug>.md` with `Status: draft` and runs
    `${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan check` on it (the template's sections, criteria ids,
-   `Test:` and `Covers:` on every step, every criterion covered). A file rather than a chat
+   `Test:` and `Covers:` on every step, every criterion covered, a `Review: full — <reason>` mark
+   with its reason). A file rather than a chat
    message: you can read and edit it, a changed plan shows as a diff, it survives compaction and
    new sessions, and reviewers check the change against it. A draft is not code: nothing is built
    from it until you approve it.
 3. If anything the plan depends on is undecided, ask with AskUserQuestion (concrete options,
    recommendation first) instead of assuming. Record each answer under "Decisions" in the plan
    file and let the planner finish the steps.
-4. Show the path, the acceptance criteria and the steps, and stop. Write no code until the user
+4. Show the path, the acceptance criteria and the steps, then list the steps marked
+   `Review: full` with their reasons (the full review team will see them; the last step gets the
+   full review anyway), or say that none is marked, and stop. Write no code until the user
    replies "go" or approves a changed plan. Then put the changes into the file first, fix what
    `${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan check docs/plans/<slug>.md` reports (a problem that changes
    the plan's content goes back to the user), run

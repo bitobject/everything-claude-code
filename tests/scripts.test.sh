@@ -98,6 +98,9 @@ passes "$P/template.md"; check "plan check: TEMPLATE.md (step 2 filled in) passe
 run "$B/ecc-plan" check "$T"
 [[ $rc == 1 && $(grep -c "^$T:" <<<"$out") == 3 && "$out" == *"step 2 has no 'Test:'"*"step 2 has no 'Covers:'"* && "$out" == *"AC2 is not covered"* ]]
 check "plan check: TEMPLATE.md as is fails only on its placeholder step 2" $? "$out"
+passes "$P/template.md" && [[ "$out" == *", 1 marked for a full review)"* ]] &&
+	(($(sed -n '/^## Steps/,/^## Risks/p' "$T" | grep -c 'Review: full —') >= 2))
+check "plan check: TEMPLATE.md describes the full-review mark and its sample step carries a well-formed one" $? "$out"
 sections=$(sed -n 's/^## //p' "$T")
 [[ $(wc -l <<<"$sections") == 7 ]]; check "plan check: TEMPLATE.md has the 7 sections the checker knows" $? "$sections"
 while IFS= read -r s; do
@@ -173,6 +176,42 @@ done
 f=$(variant paren -e '33s/.*/  Covers: AC1 (i.e. the rules), AC2./' -e '34s/AC1–AC3/AC1, AC3/')
 passes "$f"; check "plan check: a period inside parentheses doesn't end Covers" $? "$out"
 
+# Full-review marks: an optional line "Review: full — <reason>" in a step (here inserted as line 36,
+# in step 2); a plan without one stays well-formed (good.md above).
+for sep in "—" "–" "-"; do
+	f=$(variant mark -e "35s/\$/\\n  Review: full $sep login and sessions/")
+	passes "$f" && [[ "$out" == *"3 steps, 1 ticked, 1 marked for a full review)"* ]]
+	check "plan check: a full-review mark with a reason is well-formed ('full $sep <reason>')" $? "$out"
+done
+for v in "full" "full —"; do
+	f=$(variant nomarkreason -e "35s/\$/\\n  Review: $v/")
+	problem "$f" 36 "step 2: 'Review: full' needs a reason: 'Review: full — <reason>'"
+	check "plan check: a full-review mark without a reason ('Review: $v') is a problem" $? "$out"
+done
+for v in "light" "normal — a small step" "Full — login" ""; do
+	f=$(variant othermark -e "35s/\$/\\n  Review: $v/")
+	problem "$f" 36 "step 2: unknown review mark '$v': the only one is 'Review: full — <reason>'"
+	check "plan check: another review mode ('Review: $v') is a problem" $? "$out"
+done
+own="step 2: 'Review:' must start a line of its own under the step: 'Review: full — <reason>'"
+for c in "inline after Covers|34s/AC1–AC3\\./AC1–AC3. Review: full — login and sessions./" \
+	"a nested bullet|35s/\$/\\n  - Review: full — login and sessions/" \
+	"in bold|35s/\$/\\n  **Review:** full — login and sessions/"; do
+	f=$(variant notownline -e "${c#*|}")
+	problem "$f" 34 "$own" && [[ "$out" != *"marked for a full review"* ]]
+	check "plan check: a Review mark that doesn't start its own line (${c%%|*}) is a problem" $? "$out"
+done
+f=$(variant outside -e '35s/$/\n\nReview: full — login and sessions/')
+problem "$f" 37 "a 'Review:' line outside a step"; check "plan check: a Review line outside a step is a problem" $? "$out"
+f=$(variant backticked -e '35s/$/\n  Note: a risky step gets `Review: full — <reason>`, this one does not./')
+passes "$f" && [[ "$out" == *"3 steps, 1 ticked)"* ]]
+check "plan check: a backticked mention of the mark in a step's prose is neither a mark nor a problem" $? "$out"
+f=$(variant tworeview -e '35s/$/\n  Review: full — login and sessions\n  Review: light/')
+problem "$f" 37 "step 2: a second 'Review:' line (the first is at line 36)"; check "plan check: a second Review line in a step is a problem" $? "$out"
+f=$(variant reasonac -e '37s/.*/Covers: AC1\n  Review: full — public API: the cabinet of AC4, AC9 later/')
+problem "$f" 18 "AC4 is not covered by any step" && [[ "$out" != *AC9* ]]
+check "plan check: a criterion named only in a Review reason is not covered (nor checked)" $? "$out"
+
 # Usage and missing files.
 run "$B/ecc-plan" check "$P/missing.md"
 [[ $rc == 1 && "$out" == *"no such file"* ]]; check "plan check: a missing file exits 1" $? "$out"
@@ -183,6 +222,12 @@ for args in "" "frob" "check" "check a b" "approve" "tick $P/good.md" "tick $P/g
 done
 run "$B/ecc-plan" --help
 [[ $rc == 0 && "$out" == "usage: ecc-plan"* ]]; check "plan: --help" $? "$out"
+for args in "review" "review $P/good.md" "review $P/good.md x" "review $P/good.md 1 2"; do
+	# shellcheck disable=SC2086 # split on purpose
+	run "$B/ecc-plan" $args
+	[[ $rc == 2 && "$out" == *"usage: ecc-plan"*"ecc-plan review <plan.md> <step-number>"* && "$out" != *"unknown command"* ]]
+	check "plan: usage for review ('$args', exit 2)" $? "$out"
+done
 
 # approve: only a draft, only the Status line, mode and line endings kept.
 cp "$P/good.md" "$P/a.md" && chmod 640 "$P/a.md"
@@ -223,6 +268,34 @@ for n in 7 9; do
 done
 run "$B/ecc-plan" tick "$P/dupstep.md" 2
 [[ $rc == 1 && "$out" == *"step 2 appears more than once"* ]]; check "plan tick: refuses a step number that appears twice" $? "$out"
+
+# review: full for a marked step or the last step of the plan (every other step ticked), else normal.
+f=$(variant marked -e '35s/$/\n  Review: full — money: the balance changes/')
+run "$B/ecc-plan" review "$f" 2
+[[ $rc == 0 && "$out" == $'full\tmarked: money: the balance changes' ]]; check "plan review: a marked step → full, marked, with the reason" $? "$out"
+run "$B/ecc-plan" review "$P/good.md" 1
+[[ $rc == 0 && "$out" == normal ]]; check "plan review: an unmarked step with another step unticked → normal" $? "$out"
+f=$(variant last -e '31s/\[ \]/[x]/')
+run "$B/ecc-plan" review "$f" 2
+[[ $rc == 0 && "$out" == $'full\tlast step of the plan' ]]; check "plan review: the last step when every other step is ticked → full" $? "$out"
+f=$(variant allticked -e '31s/\[ \]/[x]/' -e '34s/\[ \]/[x]/')
+run "$B/ecc-plan" review "$f" 3
+[[ $rc == 0 && "$out" == $'full\tlast step of the plan' ]]; check "plan review: the last step counts when it is ticked itself" $? "$out"
+f=$(variant lastmarked -e '31s/\[ \]/[x]/' -e '35s/$/\n  Review: full — money: the balance changes/')
+run "$B/ecc-plan" review "$f" 2
+[[ $rc == 0 && "$out" == $'full\tlast step of the plan; marked: money: the balance changes' ]]
+check "plan review: a marked last step → full, last step of the plan, with the reason" $? "$out"
+run "$B/ecc-plan" review "$P/good.md" 9
+[[ $rc == 1 && "$out" == *"has no step 9 under '## Steps' (steps: 1, 2, 3)"* ]]; check "plan review: a missing step → exit 1 with the steps" $? "$out"
+run "$B/ecc-plan" review "$P/dupstep.md" 2
+[[ $rc == 1 && "$out" == *"step 2 appears more than once"* ]]; check "plan review: refuses a step number that appears twice" $? "$out"
+f=$(variant badmark -e '35s/$/\n  Review: light/')
+run "$B/ecc-plan" review "$f" 2
+[[ $rc == 1 && "$out" == *"step 2 in $f has a malformed 'Review:' line (line 36)"* ]]; check "plan review: a malformed mark → exit 1, not normal" $? "$out"
+f=$(variant inlinemark -e '34s/AC1–AC3\./AC1–AC3. Review: full — login and sessions./')
+run "$B/ecc-plan" review "$f" 2
+[[ $rc == 1 && "$out" == *"step 2 in $f has a malformed 'Review:' line (line 34)"* ]]
+check "plan review: a mark that doesn't start its own line → exit 1, not normal" $? "$out"
 
 # --- ecc-checkpoint ----------------------------------------------------------------------------
 C="$B/ecc-checkpoint"
@@ -415,7 +488,19 @@ grep -qF '${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan check' "$ROOT/agents/planner.md" &&
 	grep -qF '${CLAUDE_PLUGIN_ROOT}/examples/docs/plans/TEMPLATE.md' "$ROOT/agents/planner.md" &&
 	! grep -q '^## Acceptance criteria' "$ROOT/agents/planner.md"
 check "planner: points at TEMPLATE.md (no inline copy) and runs ecc-plan check" $?
+# the planner's text with its lines joined: the list of risky kinds is checked as one phrase
+planner=$(tr '\n' ' ' <"$ROOT/agents/planner.md" | tr -s ' ')
+missing=""
+for k in 'Review: full — <reason>' 'without a reason' 'one line' \
+	'Risky: sign-in and sessions; money; personal data; migrations of existing data; a breaking or new public API; cross-module flows.'; do
+	[[ "$planner" == *"$k"* ]] || missing+="'$k' "
+done
+[[ -z "$missing" ]]; check "planner: marks risky steps (six kinds) for a full review with a reason on one line" $? "missing: $missing"
 grep -qF '${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan approve' "$ROOT/commands/plan.md"; check "/ecc:plan approves with ecc-plan approve" $?
+p2=$(sed -n '/^2\. /,/^3\. /p' "$ROOT/commands/plan.md")
+p4=$(sed -n '/^4\. /,/^5\. /p' "$ROOT/commands/plan.md")
+[[ "$p2" == *'`Review: full'* && "$p4" == *'`Review: full'*'reason'* && "$p4" == *'full review team'* ]]
+check "/ecc:plan shows the marked steps (step 2: check validates the mark; step 4: the steps marked, with reasons)" $?
 grep -qF '${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan tick' "$ROOT/agents/tdd-guide.md"; check "tdd-guide ticks with ecc-plan tick" $?
 for f in agents/go-build-resolver.md commands/go-build.md commands/build-fix.md; do
 	grep -qF '${CLAUDE_PLUGIN_ROOT}/bin/ecc-go-triage' "$ROOT/$f"; check "$f starts with ecc-go-triage" $?

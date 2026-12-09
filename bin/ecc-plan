@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# ecc-plan check|approve|tick : keep a plan in docs/plans/ in the shape of the plan template
+# ecc-plan check|approve|tick|review : keep a plan in docs/plans/ in the shape of the plan template
 # (examples/docs/plans/TEMPLATE.md), so the steps that rely on that shape don't rely on prose.
 #   check <plan.md>       print each problem as <file>:<line>: <problem>; exit 1 if there is one
 #   approve <plan.md>     Status: draft -> Status: approved <today>; any other status is refused
 #   tick <plan.md> <n>    "- [ ] <n>." -> "- [x] <n>." for step n only; a missing or ticked step is refused
+#   review <plan.md> <n>  the review step n gets, one line: "full<TAB>marked: <reason>" for a step
+#                         marked "Review: full — <reason>"; "full<TAB>last step of the plan" when every
+#                         other step is ticked; "full<TAB>last step of the plan; marked: <reason>" for
+#                         a marked last step; otherwise "normal". A missing step or a malformed mark
+#                         is refused.
 # What check requires, from the template:
 #   - a "# Plan: <title>" heading; before the first section, the lines Status:, Request: and Touches:;
 #   - Status: draft | approved YYYY-MM-DD | done YYYY-MM-DD | abandoned YYYY-MM-DD <reason>;
@@ -11,6 +16,10 @@
 #     each once (a plan may add others);
 #   - criteria as "- AC<n>. ..." with unique ids, steps as "- [ ] <n>. ..." (or "- [x]") with unique
 #     numbers, each step with "Test:" and "Covers:";
+#   - optionally, a line of a step "Review: full — <reason>" (em dash, en dash or hyphen), the reason
+#     on the same line: the step gets the full review team; no other value, never without the
+#     reason, once per step; "Review:" elsewhere in a step (after Covers:, in a nested bullet) or
+#     outside a step is a problem, a mention in backticks is prose;
 #   - every criterion named in some step's Covers:, and every Covers: reference an existing criterion.
 #     Ranges count (AC1–AC8 or AC1-AC8); Covers: runs to the end of its sentence.
 # Fenced code blocks and HTML comments don't count. Exit: 0 ok; 1 problems or refused; 2 usage.
@@ -21,6 +30,7 @@ usage() {
 usage: ecc-plan check <plan.md>
        ecc-plan approve <plan.md>
        ecc-plan tick <plan.md> <step-number>
+       ecc-plan review <plan.md> <step-number>
 EOF
 }
 die() {
@@ -34,8 +44,11 @@ bad() {
 }
 
 # The scanner. mode=check prints "P<TAB>line<TAB>problem" records and one "I<TAB>criteria<TAB>steps
-# <TAB>ticked" line; mode=status prints "S<TAB>line<TAB>value" for the Status line; mode=steps prints
-# "S<TAB>line<TAB>number<TAB>mark" for every numbered step. Runs byte-wise (LC_ALL=C).
+# <TAB>ticked<TAB>marked" line; mode=status prints "S<TAB>line<TAB>value" for the Status line;
+# mode=steps prints "S<TAB>line<TAB>number<TAB>mark<TAB>review<TAB>detail" for every numbered step,
+# where review is "-" (no Review: line; detail empty), "full" (detail: the reason) or "bad" (detail:
+# the line of the malformed Review: line, or the step's line when "Review:" sits inside its text).
+# Runs byte-wise (LC_ALL=C).
 SCAN=$(
 	cat <<'AWK'
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
@@ -127,8 +140,31 @@ function close_item(    rest, i, found) {
 			}
 			if (!found) problem(icline, ilabel ": 'Covers:' names no criterion (AC<n>)")
 		}
+		# a "Review:" anywhere else in the step's text (after Covers:, in a nested bullet, in bold) is
+		# not a mark (the mark's own line is not in itext); a mention inside backticks is prose
+		rest = itext; gsub(/`[^`]*`/, "", rest)
+		if (rest ~ /(^|[^A-Za-z])Review:/) {
+			if (ireview == "-") { ireview = "bad"; idetail = iline }
+			problem(iline, ilabel ": 'Review:' must start a line of its own under the step: 'Review: full — <reason>'")
+		}
+		if (mode == "steps" && inum != "") printf "S\t%d\t%d\t%s\t%s\t%s\n", iline, inum, imark, ireview, idetail
 	}
 	item = ""
+}
+
+# review_mark: a "Review:" line of the open step; v is the text after "Review:". The first one counts;
+# a second one is a problem.
+function review_mark(line, v) {
+	if (ireviewline) { problem(line, ilabel ": a second 'Review:' line (the first is at line " ireviewline ")"); return }
+	ireviewline = line
+	if (v ~ /^full[ \t]*(—|–|-)[ \t]*[^ \t]/) {
+		sub(/^full[ \t]*(—|–|-)[ \t]*/, "", v); gsub(/\t/, " ", v)
+		ireview = "full"; idetail = v; nmarked++
+		return
+	}
+	ireview = "bad"; idetail = line
+	if (v ~ /^full[ \t]*((—|–|-)[ \t]*)?$/) problem(line, ilabel ": 'Review: full' needs a reason: 'Review: full — <reason>'")
+	else problem(line, ilabel ": unknown review mark '" v "': the only one is 'Review: full — <reason>'")
 }
 
 BEGIN {
@@ -190,12 +226,11 @@ BEGIN {
 			} else problem(NR, "a criterion needs an id: '- AC<n>. ...'")
 		} else if (section == "steps") {
 			item = "step"; iline = NR; itext = line; icline = index(line, "Covers:") ? NR : 0
-			ilabel = "step"; nitems++
+			ilabel = "step"; nitems++; inum = ""; ireview = "-"; idetail = ""; ireviewline = 0
 			if (line ~ /^[-*+][ \t]+\[[ xX]\][ \t]+[0-9]+\.([ \t]|$)/) {
 				num = line; sub(/^[-*+][ \t]+\[[ xX]\][ \t]+/, "", num); sub(/[^0-9].*$/, "", num); num += 0
 				mark = substr(line, index(line, "[") + 1, 1)
-				ilabel = "step " num
-				if (mode == "steps") printf "S\t%d\t%d\t%s\n", NR, num, mark
+				ilabel = "step " num; inum = num; imark = mark
 				if (num in stepline) problem(NR, "step " num " appears twice (first at line " stepline[num] ")")
 				else { stepline[num] = NR; nsteps++; if (mark != " ") nticked++ }
 			} else if (line ~ /^[-*+][ \t]+\[[ xX]\]/) {
@@ -209,12 +244,16 @@ BEGIN {
 
 	# a continuation of the open step: indented, or a lazy continuation right below its text
 	if (item != "" && (line ~ /^[ \t]/ || !blank)) {
-		itext = itext " " trim(line)
+		t = trim(line)
+		# the mark is not part of the step's text: its reason must not continue a Covers: sentence
+		if (t ~ /^Review:/) { review_mark(NR, trim(substr(t, 8))); blank = 0; next }
+		itext = itext " " t
 		if (!icline && index(line, "Covers:")) icline = NR
 		blank = 0
 		next
 	}
 	close_item(); blank = 0
+	if (section == "steps" && line ~ /^[ \t]*Review:/) problem(NR, "a 'Review:' line outside a step: put it right under the step it marks, with no blank line before it")
 }
 
 END {
@@ -246,7 +285,7 @@ END {
 	}
 	for (k = 1; k <= maxac; k++)
 		if ((k in acline) && !(k in covered)) problem(acline[k], "AC" k " is not covered by any step (no 'Covers:' names it)")
-	printf "I\t%d\t%d\t%d\n", nac, nsteps, nticked
+	printf "I\t%d\t%d\t%d\t%d\n", nac, nsteps, nticked, nmarked
 }
 AWK
 )
@@ -271,8 +310,8 @@ cmd=${1:-}
 case "$cmd" in
 -h | --help | help) usage; exit 0 ;;
 check | approve) (($# == 2)) || bad "$cmd takes one plan file" ;;
-tick)
-	(($# == 3)) || bad "tick takes a plan file and a step number"
+tick | review)
+	(($# == 3)) || bad "$cmd takes a plan file and a step number"
 	[[ "$3" =~ ^[0-9]+$ ]] || bad "not a step number: $3"
 	;;
 "") bad "missing command" ;;
@@ -280,6 +319,21 @@ tick)
 esac
 file=$2
 [[ -f "$file" && -r "$file" ]] || die "no such file: $file"
+
+# tick and review: the scanner's record of step n, without "S<TAB>" (line, mark, review, detail);
+# a missing step or a number used twice is refused.
+if [[ "$cmd" == tick || "$cmd" == review ]]; then
+	n=$((10#$3))
+	recs=$(scan steps "$file") || die "could not read $file"
+	hit=$(awk -F '\t' -v n="$n" '$3 == n { print $2 "\t" $4 "\t" $5 "\t" $6 }' <<<"$recs")
+	if [[ -z "$hit" ]]; then
+		have=$(cut -f3 <<<"$recs" | paste -sd, - | sed 's/,/, /g')
+		die "$file has no step $n under '## Steps' (steps: ${have:-none})"
+	fi
+	if (($(wc -l <<<"$hit") > 1)); then
+		die "step $n appears more than once in $file (lines $(cut -f1 <<<"$hit" | paste -sd, - | sed 's/,/, /g')); number the steps uniquely first"
+	fi
+fi
 
 case "$cmd" in
 check)
@@ -290,9 +344,11 @@ check)
 		echo "ecc-plan: $(wc -l <<<"$probs") problem(s) in $file"
 		exit 1
 	fi
-	IFS=$'\t' read -r _ acs steps ticked <<<"$(grep '^I' <<<"$out")"
+	IFS=$'\t' read -r _ acs steps ticked marked <<<"$(grep '^I' <<<"$out")"
 	status=$(scan status "$file" | cut -f3)
-	echo "ecc-plan: $file is well-formed (Status: $status; $acs criteria; $steps steps, $ticked ticked)"
+	marks=""
+	((marked == 0)) || marks=", $marked marked for a full review"
+	echo "ecc-plan: $file is well-formed (Status: $status; $acs criteria; $steps steps, $ticked ticked$marks)"
 	;;
 approve)
 	rec=$(scan status "$file") || die "could not read $file"
@@ -304,19 +360,18 @@ approve)
 	echo "ecc-plan: $file: Status: approved $today"
 	;;
 tick)
-	n=$((10#$3))
-	recs=$(scan steps "$file") || die "could not read $file"
-	hits=$(awk -F '\t' -v n="$n" '$3 == n { print $2 "\t" $4 }' <<<"$recs")
-	if [[ -z "$hits" ]]; then
-		have=$(cut -f3 <<<"$recs" | paste -sd, - | sed 's/,/, /g')
-		die "$file has no step $n under '## Steps' (steps: ${have:-none})"
-	fi
-	if (($(wc -l <<<"$hits") > 1)); then
-		die "step $n appears more than once in $file (lines $(cut -f1 <<<"$hits" | paste -sd, - | sed 's/,/, /g')); number the steps uniquely first"
-	fi
-	IFS=$'\t' read -r line mark <<<"$hits"
+	IFS=$'\t' read -r line mark _ <<<"$hit"
 	[[ "$mark" == " " ]] || die "step $n in $file is already ticked (line $line)"
 	rewrite "$file" "$line" 'sub(/\[ \]/, "[x]")'
 	echo "ecc-plan: $file: ticked step $n (line $line)"
+	;;
+review)
+	IFS=$'\t' read -r _ _ kind detail <<<"$hit"
+	[[ "$kind" != bad ]] || die "step $n in $file has a malformed 'Review:' line (line $detail); run ecc-plan check $file"
+	why=""
+	awk -F '\t' -v n="$n" '$3 != n && $4 == " " { found = 1 } END { exit !found }' <<<"$recs" ||
+		why="last step of the plan"
+	[[ "$kind" != full ]] || why="${why:+$why; }marked: $detail"
+	if [[ -z "$why" ]]; then echo normal; else printf 'full\t%s\n' "$why"; fi
 	;;
 esac

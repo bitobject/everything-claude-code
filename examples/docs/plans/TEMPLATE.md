@@ -46,9 +46,14 @@ main by itself, ideally in a day: about 100 changed lines, generated code aside.
 order is contract → entity → use case → storage → delivery → wiring → web; a new API operation
 merges in the same step as its handler, or the build breaks. Unfinished behavior stays unreachable
 for users (the web entry point comes last) or behind a flag that a later step removes. Each step
-passes /ecc:verify and is reviewed against this plan (/ecc:code-review) before it merges.>
+passes /ecc:verify and is reviewed against this plan (/ecc:code-review) before it merges.
+A risky step (sign-in and sessions, money, personal data, a migration of existing data, a breaking
+or new public API, a cross-module flow) gets one line `Review: full — <reason>`, the whole reason
+on that one line: the full review team sees it. Only that value, never without the reason; other
+steps have no such line.>
 - [ ] 1. <layer: files> — <what changes>. Test: <test name, and what it shows> (`<command>`).
   Covers: AC1.
+  Review: full — <why the full review team must see this step; delete the line for an ordinary step>
 - [ ] 2. <…>
 
 ## Risks
