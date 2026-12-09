@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ecc-verify [quick|full|pre-pr] : the project's quality gate for the current change, with a fixed
-# report, recorded in the ledger (<git dir>/ecc/) that the Stop gate and the status line read.
+# ecc-verify [quick|full|pre-pr|status] : the project's quality gate for the current change, with a
+# fixed report, recorded in the ledger (<git dir>/ecc/) that the Stop gate and the status line read.
 #   quick   while iterating: go build, go vet and short tests of the changed Go packages; web
 #           typecheck and tests, for the halves that differ from HEAD. Never counts as verified.
 #   full    (default) before saying "done": every half of the repository, whatever changed (code
@@ -9,6 +9,11 @@
 #           the API client drift check and `check` (or typecheck, lint, test); hygiene.
 #   pre-pr  `make ci` (shuffled tests with PostgreSQL, the breaking-change gate); web/ as in full,
 #           plus build; hygiene.
+#   status  runs no check; leaves the ledger, the state and the logs as they are (it hashes the tree
+#           into <git dir>/ecc/objects, as the Stop gate does). VERIFIED (exit 0) when the last full
+#           or pre-pr pass ran on this tree (documents aside), with that run's log and report; else
+#           NOT VERIFIED: <reason> (exit 1): no such run yet, the paths changed since the last pass,
+#           or the last run on this tree failed, was partial or was quick.
 # Results: PASS (exit 0); FAIL (exit 1: a check failed, or nothing ran for a half that exists);
 # PARTIAL (exit 3): the Go tests ran without TEST_DATABASE_URL although database code changed since
 # the last full pass (SQL, migrations, adapters, workers, wiring, or a package whose tests use pgtest
@@ -18,10 +23,10 @@
 # Long runs: call it with a long Bash timeout (make check runs the race tests) or in the background.
 set -uo pipefail
 
-usage() { sed -n '2,17s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,22s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 mode=${1:-full}
 case "$mode" in
-quick | full | pre-pr) ;;
+quick | full | pre-pr | status) ;;
 -h | --help) usage; exit 0 ;;
 *) usage >&2; exit 2 ;;
 esac
@@ -34,6 +39,64 @@ HOOK_INPUT='{}'
 
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "ecc-verify: not inside a git repository" >&2; exit 2; }
 sd=$(ecc_state_dir "$root") || { echo "ecc-verify: can't create the state directory in .git" >&2; exit 2; }
+
+# --- status: read the ledger, run and write nothing ----------------------------------------------
+when() { date -d "@$1" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || date -r "$1" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || printf '%s\n' "$1"; }
+# show_log <log> : its path and the report the run appended to it (the last "### report" section).
+show_log() {
+	if [[ ! -f "$1" ]]; then
+		printf 'Log: %s (removed: only the 20 newest logs are kept)\n' "$1"
+	elif grep -qx '### report' -- "$1"; then
+		printf 'Log: %s\n\n' "$1"
+		awk '/^### report$/ { r = ""; on = 1; next } on { r = r $0 "\n" } END { printf "%s", r }' "$1"
+	else
+		printf 'Log: %s\nReport: not recorded (the run predates the report in the log)\n' "$1"
+	fi
+}
+# not_run <mode> <at> <result> <summary> : the last run on this tree didn't verify it.
+not_run() {
+	local note=""
+	[[ "$1" == quick ]] && note=" (a quick run never verifies)"
+	printf 'NOT VERIFIED: the last run on this tree, %s at %s, was %s%s%s\n' "$1" "$(when "$2")" "$(tr '[:lower:]' '[:upper:]' <<<"$3")" "${4:+: $4}" "$note"
+	show_log "$sd/logs/$2-$1.log"
+	exit 1
+}
+if [[ "$mode" == status ]]; then
+	now=$(ecc_tree "$root") || { echo "ecc-verify: can't hash the working tree" >&2; exit 2; }
+	v=$(ecc_state_get "$sd" verified_tree)
+	if [[ -n "$v" ]] && ecc_same_code "$root" "$v" "$now"; then
+		at=$(ecc_state_get "$sd" verified_at) vmode=$(ecc_state_get "$sd" verified_mode)
+		printf 'VERIFIED (%s) %s tree %s\n' "$vmode" "$(when "$at")" "${v:0:12}"
+		show_log "$sd/logs/$at-$vmode.log"
+		exit 0
+	fi
+	gate=$(awk -F'\t' '$3 == "full" || $3 == "pre-pr"' "$sd/ledger.tsv" 2>/dev/null | tail -n 1)
+	g_here=false
+	if [[ -n "$gate" ]]; then
+		IFS=$'\t' read -r g_at _ g_mode g_result _ g_tree _ g_summary <<<"$gate"
+		ecc_same_code "$root" "$g_tree" "$now" && g_here=true
+	fi
+	# a full or pre-pr run that failed on this tree outranks the quick runs after it
+	$g_here && [[ "$g_result" != pass ]] && not_run "$g_mode" "$g_at" "$g_result" "$g_summary"
+	lt=$(ecc_state_get "$sd" last_tree)
+	if [[ -n "$lt" ]] && ecc_same_code "$root" "$lt" "$now"; then
+		not_run "$(ecc_state_get "$sd" last_mode)" "$(ecc_state_get "$sd" last_at)" "$(ecc_state_get "$sd" last_result)" "$(ecc_state_get "$sd" last_summary)"
+	fi
+	[[ -n "$gate" ]] || { echo "NOT VERIFIED: no full or pre-pr run yet"; exit 1; }
+	$g_here && not_run "$g_mode" "$g_at" "$g_result" "$g_summary"
+	if [[ -n "$v" ]]; then
+		since="the last $(ecc_state_get "$sd" verified_mode) pass ($(when "$(ecc_state_get "$sd" verified_at)"), tree ${v:0:12})"
+	else
+		v=$g_tree since="the last $g_mode run ($(tr '[:lower:]' '[:upper:]' <<<"$g_result") at $(when "$g_at")); no pass since"
+	fi
+	changes=$(ecc_code_changes "$root" "$v" "$now")
+	printf 'NOT VERIFIED: the code changed after %s:\n' "$since"
+	head -n 8 <<<"$changes" | sed 's/^/  /'
+	n=$(grep -c . <<<"$changes")
+	((n > 8)) && printf '  and %s more\n' "$((n - 8))"
+	exit 1
+fi
+
 mkdir -p -- "$sd/logs"
 started=$(date +%s)
 log="$sd/logs/$started-$mode.log"
@@ -299,6 +362,25 @@ elif [[ "$mode" == quick ]]; then
 fi
 [[ -n "$after" ]] || after=$before
 
+# The report table, printed below and appended to the log, where `ecc-verify status` reads it.
+report_table() {
+	if $run_make || $run_go; then
+		printf 'backend  %s\n' "$(printf '%s  ' ${rows_backend[@]+"${rows_backend[@]}"})"
+		$go_tests_ran && printf '         Go tests: %s\n' "$testmode"
+	elif [[ -n "$backend$mkdir" ]]; then
+		printf 'backend  not run (quick: the change doesn'"'"'t touch it)\n'
+	fi
+	if $run_web; then
+		printf 'web      %s\n' "$(printf '%s  ' ${rows_web[@]+"${rows_web[@]}"})"
+	elif [[ -n "$web" ]]; then
+		printf 'web      not run (quick: the change doesn'"'"'t touch it)\n'
+	fi
+	((${#rows_hygiene[@]})) && printf 'hygiene  %s\n' "$(printf '%s  ' "${rows_hygiene[@]}")"
+	return 0
+}
+table=$(report_table)
+printf '\n### report\n%s\n' "$table" >>"$log"
+
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$started" "$(date -d "@$started" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || date '+%Y-%m-%dT%H:%M:%S%z')" \
 	"$mode" "$result" "$before" "$after" "$head" "$summary" >>"$sd/ledger.tsv"
 ecc_state_set "$sd" "last_tree=$after" "last_result=$result" "last_mode=$mode" "last_at=$started" "last_summary=$summary"
@@ -315,19 +397,7 @@ ls -1t -- "$sd/logs" 2>/dev/null | tail -n +21 | while read -r old; do rm -f -- 
 
 # --- report ---------------------------------------------------------------------------------------
 label=$(tr '[:lower:]' '[:upper:]' <<<"$result")
-printf '\nVERIFICATION (%s): %s\n\n' "$mode" "$label"
-if $run_make || $run_go; then
-	printf 'backend  %s\n' "$(printf '%s  ' ${rows_backend[@]+"${rows_backend[@]}"})"
-	$go_tests_ran && printf '         Go tests: %s\n' "$testmode"
-elif [[ -n "$backend$mkdir" ]]; then
-	printf 'backend  not run (quick: the change doesn'"'"'t touch it)\n'
-fi
-if $run_web; then
-	printf 'web      %s\n' "$(printf '%s  ' ${rows_web[@]+"${rows_web[@]}"})"
-elif [[ -n "$web" ]]; then
-	printf 'web      not run (quick: the change doesn'"'"'t touch it)\n'
-fi
-((${#rows_hygiene[@]})) && printf 'hygiene  %s\n' "$(printf '%s  ' "${rows_hygiene[@]}")"
+printf '\nVERIFICATION (%s): %s\n\n%s\n' "$mode" "$label" "$table"
 if ((${#failures[@]})); then
 	printf '\nFailures:\n'
 	printf -- '- %s\n' "${failures[@]}"

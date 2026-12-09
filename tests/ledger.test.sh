@@ -149,6 +149,110 @@ grep -q 'possible secrets' <<<"$out" && grep -q 'keys.go' <<<"$out"; check "veri
 rm -f -- "${R:?}/backend/internal/x/keys.go"
 git -C "$R" add -A && git -C "$R" -c user.email=t@t -c user.name=t commit -q -m "makefile back" >/dev/null
 
+# --- ecc-verify status (docs/plans/ecc-review-flow.md, AC1–AC3) -----------------------------------
+# A repository of its own, so "before any full run" means it.
+S="$TMP/st"
+mkdir -p "$S/backend/internal/x" "$S/docs"
+cp "$R/backend/go.mod" "$S/backend/go.mod" && cp "$R/.gitignore" "$S/.gitignore"
+printf 'package x\n\nfunc F() int { return 1 }\n' >"$S/backend/internal/x/x.go"
+sed 's/ || \[ -n "$${FLAKY:-}" \]//' "$R/Makefile" >"$S/Makefile" && printf 'ci: fmt test\n' >>"$S/Makefile"
+git -C "$S" init -q && git -C "$S" add -A && git -C "$S" -c user.email=t@t -c user.name=t commit -q -m base
+SSD="$S/.git/ecc"
+sv() { (cd "$S" && "$ROOT/bin/ecc-verify" "$@" 2>&1); }
+table() { grep -E '^(backend|web|hygiene)  |^ +Go tests: ' <<<"$1"; } # the report table of a run's output
+out=$(sv status); rc=$?
+# it hashes the tree into the state directory's objects, as the Stop gate does, and writes nothing else
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "*"no full or pre-pr run"* && "$(ls -A "$SSD")" == objects ]]
+check "status: before any full run → NOT VERIFIED, exit 1" $? "$rc $out; $(ls -A "$SSD")"
+touch "$S/FAIL"; sv full >/dev/null
+printf 'package x\n' >"$S/backend/internal/x/n.go"
+out=$(sv status); rc=$?
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "*"no pass since"* ]] && grep -q 'backend/internal/x/n.go' <<<"$out"
+check "status: no pass yet, the code changed after a failed full run → NOT VERIFIED names the path" $? "$rc $out"
+rm -f -- "$S/FAIL" "$S/backend/internal/x/n.go"
+run=$(sv full)
+at=$(sed -n 's/^verified_at=//p' "$SSD/state") && vlog="$SSD/logs/$at-full.log"
+out=$(sv status); rc=$?
+[[ $rc == 0 && "$(head -n 1 <<<"$out")" =~ ^VERIFIED\ \(full\)\ [0-9]{4}-[0-9]{2}-[0-9]{2}T[^\ ]+\ tree\ [0-9a-f]{12}$ ]] &&
+	grep -qF "$vlog" <<<"$out" && [[ -n "$(table "$run")" && "$(table "$out")" == "$(table "$run")" ]]
+check "status: after a full pass → VERIFIED, the log path and the table of that run, exit 0" $? "$rc $out"
+printf '# n\n' >"$S/docs/notes.md" && printf 'r\n' >"$S/README.md"
+out=$(sv status); rc=$?
+[[ $rc == 0 && "$(head -n 1 <<<"$out")" == "VERIFIED (full) "* ]]; check "status: documents changed → still VERIFIED" $? "$rc $out"
+printf 'package x\n' >"$S/backend/internal/x/y.go"
+mkdir -p "$S/backend/internal/x/z" && for i in 1 2 3 4 5 6 7 8 9; do printf 'package z\n' >"$S/backend/internal/x/z/f$i.go"; done
+out=$(sv status); rc=$?
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "* ]] && grep -q 'backend/internal/x/y.go' <<<"$out" &&
+	! grep -q 'z/f8.go' <<<"$out" && grep -q '2 more' <<<"$out"
+check "status: code changed → NOT VERIFIED names the path (at most 8)" $? "$rc $out"
+rm -rf -- "${S:?}/backend/internal/x/z"
+sv quick >/dev/null
+out=$(sv status); rc=$?
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "*quick*PASS* ]]; check "status: the last run was quick → NOT VERIFIED (a quick pass doesn't count)" $? "$rc $out"
+touch "$S/FAIL" && sv full >/dev/null
+out=$(sv status); rc=$?
+flog="$SSD/logs/$(sed -n 's/^last_at=//p' "$SSD/state")-full.log"
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "*full*FAIL*test* && -f "$flog" ]] && grep -qF "$flog" <<<"$out" &&
+	! grep -q 'removed' <<<"$out"
+check "status: the last run failed → NOT VERIFIED with its summary and log" $? "$rc $out"
+printf 'package x\n' >"$S/backend/internal/x/c.go" && sv quick >/dev/null
+rm -f -- "$S/backend/internal/x/c.go"
+out=$(sv status); rc=$?
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "*full*FAIL*test* ]] && grep -qF "$flog" <<<"$out"
+check "status: a failed full run on this tree, then a quick run on other code → NOT VERIFIED names the full failure and its log" $? "$rc $out"
+sv quick >/dev/null
+out=$(sv status); rc=$?
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "*full*FAIL*test* && "$(head -n 1 <<<"$out")" != *quick* ]] && grep -qF "$flog" <<<"$out"
+check "status: a quick pass after a failed full run on the same tree → NOT VERIFIED names the full failure" $? "$rc $out"
+rm -f "$S/FAIL"
+mkdir -p "$S/backend/internal/x/repository" && printf 'package repository\n' >"$S/backend/internal/x/repository/r.go"
+sv full >/dev/null
+out=$(sv status); rc=$?
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "*full*PARTIAL*-short* ]]; check "status: the last run was partial → NOT VERIFIED with its summary" $? "$rc $out"
+sv quick >/dev/null
+out=$(sv status); rc=$?
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "*full*PARTIAL*-short* ]]
+check "status: a quick pass after a partial full run on the same tree → NOT VERIFIED names the partial run" $? "$rc $out"
+rm -rf -- "${S:?}/backend/internal/x/repository" "${S:?}/backend/internal/x/y.go"
+sv full >/dev/null
+at=$(sed -n 's/^verified_at=//p' "$SSD/state") && vlog="$SSD/logs/$at-full.log"
+# a log from before the report was written to it: step output only
+printf '\n### backend fmt (in %s): make fmt\nfmt ok\n### exit 0\n' "$S" >"$vlog"
+out=$(sv status); rc=$?
+[[ $rc == 0 && -z "$(table "$out")" ]] && grep -q 'not recorded' <<<"$out"; check "status: a run from before the report was logged → says the table is not recorded" $? "$rc $out"
+# runs nothing: make, node and the package managers leave a mark if called
+mkdir -p "$TMP/spy" && for c in make node npm pnpm; do printf '#!/bin/sh\ntouch "%s/ran-%s"\n' "$TMP" "$c" >"$TMP/spy/$c" && chmod +x "$TMP/spy/$c"; done
+snap() { cksum "$SSD/ledger.tsv" "$SSD/state" && ls -la --time-style=full-iso "$SSD/logs"; }
+before=$(snap)
+(cd "$S" && PATH="$TMP/spy:$PATH" "$ROOT/bin/ecc-verify" status >/dev/null 2>&1); rc=$?
+printf 'package x\n' >"$S/backend/internal/x/w.go"
+(cd "$S" && PATH="$TMP/spy:$PATH" "$ROOT/bin/ecc-verify" status >/dev/null 2>&1); rc+=$?
+rm -f "$S/backend/internal/x/w.go"
+[[ $rc == 01 && "$(snap)" == "$before" ]] && ! compgen -G "$TMP/ran-*" >/dev/null
+check "status: runs nothing and leaves ledger.tsv, state and logs/ unchanged" $? "exit codes $rc; $(ls "$TMP"/ran-* 2>/dev/null)"
+rm -f -- "$vlog"
+out=$(sv status); rc=$?
+[[ $rc == 0 && "$(head -n 1 <<<"$out")" == "VERIFIED (full) "* ]] && grep -qF "$vlog" <<<"$out" && grep -q 'removed' <<<"$out"
+check "status: the log is gone → VERIFIED, says so" $? "$rc $out"
+run=$(sv pre-pr)
+at=$(sed -n 's/^verified_at=//p' "$SSD/state") && plog="$SSD/logs/$at-pre-pr.log"
+out=$(sv status); rc=$?
+[[ $rc == 0 && "$(head -n 1 <<<"$out")" == "VERIFIED (pre-pr) "* && -f "$plog" ]] && grep -qF "$plog" <<<"$out" &&
+	[[ -n "$(table "$run")" && "$(table "$out")" == "$(table "$run")" ]]
+check "status: a pre-pr pass → VERIFIED (pre-pr) with its log and table" $? "$rc $out"
+touch "$S/FAIL"; sv pre-pr >/dev/null
+plog="$SSD/logs/$(sed -n 's/^last_at=//p' "$SSD/state")-pre-pr.log"
+sv quick >/dev/null
+out=$(sv status); rc=$?
+[[ $rc == 1 && "$(head -n 1 <<<"$out")" == "NOT VERIFIED: "*pre-pr*FAIL* ]] && grep -qF "$plog" <<<"$out"
+check "status: a quick pass after a failed pre-pr run on the same tree → NOT VERIFIED names the pre-pr failure" $? "$rc $out"
+rm -f "$S/FAIL"
+out=$(cd "$TMP" && "$ROOT/bin/ecc-verify" status 2>&1); rc=$?
+[[ $rc == 2 ]] && grep -q 'not inside a git repository' <<<"$out"; check "status: outside git → exit 2" $? "$rc $out"
+out=$(sv bogus); rc=$?
+[[ $rc == 2 ]] && grep -qE '^ecc-verify \[[a-z|-]*\|status\]' <<<"$out" && grep -qE '^ +status ' <<<"$out"
+check "verify: unknown mode → usage names status" $? "$rc $out"
+
 # --- the Stop gate (AC16) ------------------------------------------------------------------------
 rm -rf "$R/backend/internal/x/repository" && git -C "$R" checkout -q -- . && rm -rf "$SD"
 gate "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\",\"session_id\":\"s1\",\"cwd\":\"$R\"}" >/dev/null
