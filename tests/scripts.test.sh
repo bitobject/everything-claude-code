@@ -297,6 +297,186 @@ run "$B/ecc-plan" review "$f" 2
 [[ $rc == 1 && "$out" == *"step 2 in $f has a malformed 'Review:' line (line 34)"* ]]
 check "plan review: a mark that doesn't start its own line → exit 1, not normal" $? "$out"
 
+# --- ecc-review-route --------------------------------------------------------------------------
+R="$B/ecc-review-route"
+route() { # route <path>... : ecc-review-route --paths with the paths on stdin; output in $out, exit code in $rc
+	out=$(printf '%s\n' "$@" | "$R" --paths 2>&1)
+	rc=$?
+}
+alone() { # alone <path> <reviewer>=<rule>... : the route of the path alone is exactly these lines; else noted in $bad
+	local p=$1 want r
+	shift
+	want=$(for r in "$@"; do printf '%s\t%s: %s\n' "${r%%=*}" "${r#*=}" "$p"; done)
+	route "$p"
+	[[ $rc == 0 && "$out" == "$want" ]] || bad+=$'\n'"$p: exit $rc, got: ${out//$'\n'/ | }"
+}
+# Documents name no reviewer, also where a specialist's rule would match, and a module's CLAUDE.md
+# counts as a boundary only at the module's top.
+route docs/plans/x.md README.md backend/internal/leads/entity/notes.md .claude/rules/a.md web/build.log docs/architecture/glossary.md \
+	docs/architecture/c4.puml .claude/settings.json backend/internal/leads/entity/CLAUDE.md backend/CLAUDE.md backend/migrations/README.md
+[[ $rc == 0 && "$out" == "# documents only: no reviewers; run the documents check" ]]; check "route: documents only → no reviewers, a note" $? "$out"
+route
+[[ $rc == 0 && "$out" == "# no changed paths" ]]; check "route: no paths → no reviewers, a note" $? "$out"
+bad=""
+alone backend/internal/leads/entity/lead.go "go-reviewer=backend code"
+alone backend/cmd/api/wire.go "go-reviewer=backend code"
+alone backend/internal/platform/x/contract/a.go "go-reviewer=backend code" # not a module's contract: one level deeper
+[[ -z "$bad" ]]; check "route: backend → go-reviewer only" $? "$bad"
+bad=""
+alone web/src/components/button.tsx "typescript-reviewer=web code"
+alone "web/src/app/(cabinet)/account/page.tsx" "typescript-reviewer=web code"
+alone web/tools/tools.lock "typescript-reviewer=web code" # the tool pins are tools/tools.lock at the root only
+[[ -z "$bad" ]]; check "route: web → typescript-reviewer only" $? "$bad"
+bad=""
+alone api/openapi.yaml "code-reviewer=the contract"
+[[ -z "$bad" ]]; check "route: openapi.yaml → code-reviewer" $? "$bad"
+bad=""
+alone backend/internal/leads/contract/events.go "code-reviewer=module boundary" "go-reviewer=backend code"
+alone backend/.go-arch-lint.yml "code-reviewer=module boundary" "go-reviewer=backend code"
+alone docs/architecture/context-map.md "code-reviewer=module boundary"
+alone backend/internal/leads/CLAUDE.md "code-reviewer=module boundary"
+[[ -z "$bad" ]]; check "route: a module's contract, .go-arch-lint.yml, context-map.md or a module's CLAUDE.md → code-reviewer" $? "$bad"
+route web/src/components/button.tsx backend/internal/leads/entity/lead.go
+[[ $rc == 0 && "$out" == $'code-reviewer\tboth halves: backend/internal/leads/entity/lead.go, web/src/components/button.tsx\ngo-reviewer\tbackend code: backend/internal/leads/entity/lead.go\ntypescript-reviewer\tweb code: web/src/components/button.tsx' ]]
+check "route: both halves → code-reviewer and both language reviewers" $? "$out"
+bad=""
+alone backend/migrations/20261209120000_leads_city.sql "go-reviewer=backend code" "database-reviewer=migration"
+alone backend/internal/leads/repository/postgres/queries/leads.sql "go-reviewer=backend code" "database-reviewer=SQL"
+alone backend/sqlc.yaml "go-reviewer=backend code" "database-reviewer=sqlc config"
+alone backend/internal/leads/repository/postgres/store.go "go-reviewer=backend code" "database-reviewer=repository"
+alone backend/internal/leads/delivery/worker/worker.go "go-reviewer=backend code" "database-reviewer=worker"
+for d in postgres jobs events; do
+	alone "backend/internal/platform/$d/x.go" "go-reviewer=backend code" "database-reviewer=database platform"
+done
+alone backend/cmd/worker/main.go "go-reviewer=backend code" "database-reviewer=River command"
+alone backend/cmd/rivermigrations/main.go "go-reviewer=backend code" "database-reviewer=River command"
+[[ -z "$bad" ]]; check "route: a migration, a query, a repository, a worker → database-reviewer" $? "$bad"
+bad=""
+for f in backend/go.mod backend/go.sum; do alone "$f" "go-reviewer=backend code" "security-reviewer=dependencies"; done
+for f in web/package.json web/pnpm-lock.yaml; do alone "$f" "typescript-reviewer=web code" "security-reviewer=dependencies"; done
+alone tools/tools.lock "code-reviewer=code outside backend/ and web/" "security-reviewer=dependencies"
+alone backend/internal/platform/config/secret.go "go-reviewer=backend code" "security-reviewer=secrets and config"
+alone .env.example "code-reviewer=code outside backend/ and web/" "security-reviewer=secrets and config"
+alone web/src/lib/env.ts "typescript-reviewer=web code" "security-reviewer=secrets and config"
+alone backend/internal/platform/httpserver/middleware.go "go-reviewer=backend code" "security-reviewer=HTTP edge and sessions"
+for f in web/src/proxy.ts web/src/lib/api/server.ts web/next.config.ts; do
+	alone "$f" "typescript-reviewer=web code" "security-reviewer=HTTP edge and sessions"
+done
+alone backend/internal/leads/gateway/captcha/client.go "go-reviewer=backend code" "security-reviewer=external call"
+alone web/src/features/leads/actions.ts "typescript-reviewer=web code" "security-reviewer=Server Action"
+[[ -z "$bad" ]]; check "route: go.mod, platform/config, httpserver, a gateway, proxy.ts, actions.ts → security-reviewer" $? "$bad"
+bad=""
+alone "web/src/app/(public)/[city]/page.tsx" "typescript-reviewer=web code" "seo-specialist=public page"
+alone web/src/app/sitemap.ts "typescript-reviewer=web code" "seo-specialist=robots or sitemap"
+alone web/src/app/robots.ts "typescript-reviewer=web code" "seo-specialist=robots or sitemap"
+alone web/src/lib/routes.ts "typescript-reviewer=web code" "seo-specialist=public routes"
+alone web/src/lib/seo/jsonld.ts "typescript-reviewer=web code" "seo-specialist=SEO helpers"
+[[ -z "$bad" ]]; check "route: a public page, sitemap.ts → seo-specialist" $? "$bad"
+bad=""
+for f in Makefile scripts/check-tools.sh tools/install-tools.sh api/vacuum.yaml .github/workflows/ci.yml; do
+	alone "$f" "code-reviewer=code outside backend/ and web/"
+done
+[[ -z "$bad" ]]; check "route: the root Makefile, scripts/, tools/, a CI workflow → code-reviewer" $? "$bad"
+route web/src/app/sitemap.ts backend/internal/leads/gateway/captcha/client.go docs/plans/x.md backend/migrations/1.sql \
+	web/src/proxy.ts backend/internal/leads/entity/lead.go Makefile api/openapi.yaml
+want=$'code-reviewer\tboth halves: backend/internal/leads/gateway/captcha/client.go, web/src/app/sitemap.ts
+go-reviewer\tbackend code: backend/internal/leads/gateway/captcha/client.go
+typescript-reviewer\tweb code: web/src/app/sitemap.ts
+database-reviewer\tmigration: backend/migrations/1.sql
+security-reviewer\texternal call: backend/internal/leads/gateway/captcha/client.go
+seo-specialist\trobots or sitemap: web/src/app/sitemap.ts'
+[[ $rc == 0 && "$out" == "$want" ]]; check "route: each reviewer once, in the fixed order, with the rule and the first path" $? "$out"
+route backend/internal/platform/config/secret.go
+want=$out
+route ./backend/internal/platform/config/secret.go
+[[ $rc == 0 && "$out" == "$want" ]]; check "route: --paths accepts ./-prefixed paths" $? "$out"
+
+# git: a range, and the uncommitted changes with new files (staged or not; ignored ones don't count), from
+# a subdirectory, answer as --paths does for the same paths.
+g="$TMP/routerepo"
+mkdir -p "$g/backend/internal/leads/entity" "$g/web/src" "$g/scripts"
+printf 'package entity\n' >"$g/backend/internal/leads/entity/lead.go"
+printf 'export {}\n' >"$g/web/src/page.tsx"
+printf '*.tmp\n' >"$g/.gitignore"
+printf '# r\n' >"$g/README.md"
+gitc -C "$g" init -q && gitc -C "$g" add -A && gitc -C "$g" commit -qm one
+printf 'package entity // two\n' >"$g/backend/internal/leads/entity/lead.go"
+mkdir -p "$g/backend/migrations"
+printf 'select 1;\n' >"$g/backend/migrations/1.sql"
+printf '# r2\n' >"$g/README.md"
+gitc -C "$g" add -A && gitc -C "$g" commit -qm two
+route README.md backend/internal/leads/entity/lead.go backend/migrations/1.sql
+want=$'go-reviewer\tbackend code: backend/internal/leads/entity/lead.go\ndatabase-reviewer\tmigration: backend/migrations/1.sql'
+gout=$(cd "$g/web" && "$R" HEAD~1..HEAD 2>&1)
+grc=$?
+[[ $grc == 0 && "$gout" == "$want" && "$out" == "$want" ]]; check "route: a git range answers as --paths does" $? "$gout"
+printf 'export const x = 1\n' >"$g/web/src/page.tsx"
+mkdir -p "$g/backend/internal/leads/repository/postgres" "$g/backend/internal/leads/gateway/sms"
+printf 'package postgres\n' >"$g/backend/internal/leads/repository/postgres/store.go"
+gitc -C "$g" add backend/internal/leads/repository/postgres/store.go
+printf 'package sms\n' >"$g/backend/internal/leads/gateway/sms/client.go"
+printf 'x\n' >"$g/scripts/x.tmp"
+gout=$(cd "$g/web" && "$R" 2>&1)
+grc=$?
+route backend/internal/leads/gateway/sms/client.go backend/internal/leads/repository/postgres/store.go web/src/page.tsx
+want=$'code-reviewer\tboth halves: backend/internal/leads/gateway/sms/client.go, web/src/page.tsx
+go-reviewer\tbackend code: backend/internal/leads/gateway/sms/client.go
+typescript-reviewer\tweb code: web/src/page.tsx
+database-reviewer\trepository: backend/internal/leads/repository/postgres/store.go
+security-reviewer\texternal call: backend/internal/leads/gateway/sms/client.go'
+[[ $grc == 0 && "$gout" == "$want" && "$out" == "$want" ]]; check "route: uncommitted changes with a new file answer as --paths does" $? "$gout"
+gout=$(cd "$g/web" && "$R" HEAD 2>&1)
+grc=$?
+[[ $grc == 0 && "$gout" == "$want" ]]; check "route: one commit as the range counts new files, as no argument does" $? "$gout"
+
+# A move names the old path too (its rules still apply), uncommitted and in a range; a clean tree
+# and an empty range have no paths.
+m="$TMP/routemove"
+mkdir -p "$m/backend/internal/leads/repository/postgres"
+printf 'package postgres\n' >"$m/backend/internal/leads/repository/postgres/store.go"
+gitc -C "$m" init -q && gitc -C "$m" add -A && gitc -C "$m" commit -qm one
+mkdir -p "$m/backend/internal/leads/store"
+gitc -C "$m" mv backend/internal/leads/repository/postgres/store.go backend/internal/leads/store/store.go
+route backend/internal/leads/repository/postgres/store.go backend/internal/leads/store/store.go
+gout=$(cd "$m" && "$R" 2>&1)
+gitc -C "$m" commit -qm move
+gout2=$(cd "$m" && "$R" HEAD~1..HEAD 2>&1)
+[[ "$out" == *database-reviewer* && "$gout" == "$out" && "$gout2" == "$out" ]]
+check "route: a moved file counts under its old path too" $? "uncommitted: $gout | range: $gout2"
+gout=$(cd "$m" && "$R" 2>&1)
+gout2=$(cd "$m" && "$R" HEAD..HEAD 2>&1)
+[[ "$gout" == "# no changed paths" && "$gout2" == "# no changed paths" ]]; check "route: a clean tree → the note" $? "$gout | $gout2"
+
+# A name with a newline is one path (shown with "?"), not two: x.md<NL>docs/evil.go is code.
+n="$TMP/routenewline"
+mkdir -p "$n/x.md"$'\n'"docs"
+printf '# r\n' >"$n/README.md"
+gitc -C "$n" init -q && gitc -C "$n" add README.md && gitc -C "$n" commit -qm one
+printf 'package evil\n' >"$n/x.md"$'\n'"docs/evil.go"
+gout=$(cd "$n" && "$R" 2>&1)
+gitc -C "$n" add -A && gitc -C "$n" commit -qm two
+gout2=$(cd "$n" && "$R" HEAD~1..HEAD 2>&1)
+want=$'code-reviewer\tcode outside backend/ and web/: x.md?docs/evil.go'
+[[ "$gout" == "$want" && "$gout2" == "$want" ]]; check "route: a name with a newline stays one path" $? "$gout | $gout2"
+
+bad=""
+mkdir -p "$TMP/route-nogit"
+for args in "--bogus" "a b" "--paths HEAD" "HEAD --paths"; do
+	# shellcheck disable=SC2086 # the arguments split on purpose
+	out=$(cd "$g" && "$R" $args 2>&1 </dev/null)
+	rc=$?
+	[[ $rc == 2 && "$out" == *"usage: ecc-review-route"* ]] || bad+=$'\n'"'$args': exit $rc: $out"
+done
+out=$(cd "$g" && "$R" nosuch..HEAD 2>&1)
+rc=$?
+[[ $rc == 2 && "$out" == *"nosuch..HEAD"* ]] || bad+=$'\n'"a range git can't read: exit $rc: $out"
+out=$(cd "$TMP/route-nogit" && "$R" 2>&1)
+rc=$?
+[[ $rc == 2 && "$out" == *"not inside a git repository"* ]] || bad+=$'\n'"outside git: exit $rc: $out"
+[[ -z "$bad" ]]; check "route: usage → exit 2 (an unknown option, two sources, a range git can't read, outside git)" $? "$bad"
+run "$R" --help
+[[ $rc == 0 && "$out" == "usage: ecc-review-route"* ]]; check "route: --help" $? "$out"
+
 # --- ecc-checkpoint ----------------------------------------------------------------------------
 C="$B/ecc-checkpoint"
 for args in "" "frob" "create" "verify" "create a/b" "create a..b" "create x.lock" "create x y" "create x --bogus" "list x" "clear x" "verify x --force" "list --skip-check"; do
@@ -508,7 +688,7 @@ done
 missing=$(grep -ohE '\$\{CLAUDE_PLUGIN_ROOT\}/bin/[A-Za-z0-9._-]+' "$ROOT"/agents/*.md "$ROOT"/commands/*.md "$ROOT"/skills/*/SKILL.md |
 	sed 's/\.$//' | sort -u | while read -r ref; do [[ -x "$ROOT/${ref#\$\{CLAUDE_PLUGIN_ROOT\}/}" ]] || echo "$ref"; done)
 [[ -z "$missing" ]]; check "every \${CLAUDE_PLUGIN_ROOT}/bin/<script> named in agents, commands and skills exists and is executable" $? "$missing"
-for s in ecc-plan ecc-checkpoint ecc-go-triage; do
+for s in ecc-plan ecc-checkpoint ecc-go-triage ecc-review-route; do
 	[[ -x "$B/$s" ]] && head -n 1 "$B/$s" | grep -qx '#!/usr/bin/env bash' && grep -qx 'set -euo pipefail' "$B/$s"
 	check "$s is an executable bash script with set -euo pipefail" $?
 done

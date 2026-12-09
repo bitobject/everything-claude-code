@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# ecc-review-route [<git range> | --paths] : the reviewers a change needs, chosen by the paths it touches.
+#   (no argument)  the uncommitted changes against HEAD, staged or not, with new files (not ignored ones)
+#   <git range>    the paths `git diff <range>` names (A..B, A...B, C^!; one commit: against the working
+#                  tree, with new files as without an argument)
+#   --paths        the paths on stdin, one per line, from the repository root, ./ allowed (a PR: gh pr diff --name-only)
+# A moved file counts under both names; a newline in a name shows as "?".
+# Output: "<reviewer><TAB><rule>: <first path it matched>" per reviewer, each once, in the order
+# code-reviewer, go-reviewer, typescript-reviewer, database-reviewer, security-reviewer, seo-specialist;
+# lines that start with "#" are notes. Rules (* is one path segment, ** any number):
+#   go-reviewer          any non-document under backend/
+#   typescript-reviewer  any non-document under web/
+#   code-reviewer        api/openapi.yaml; a module boundary: backend/internal/*/contract/**,
+#                        backend/.go-arch-lint.yml, docs/architecture/context-map.md,
+#                        backend/internal/*/CLAUDE.md; backend/ and web/ both changed; any other
+#                        non-document outside backend/ and web/ (Makefile, scripts/, tools/, api/vacuum.yaml, CI)
+#   database-reviewer    backend/migrations/**, *.sql, sqlc.yaml, **/repository/**, **/delivery/worker/**,
+#                        backend/internal/platform/{postgres,jobs,events}/**, backend/cmd/{worker,rivermigrations}/**
+#   security-reviewer    go.mod, go.sum, package.json, pnpm-lock.yaml, tools/tools.lock;
+#                        backend/internal/platform/config/**, .env.example, web/src/lib/env.*;
+#                        backend/internal/platform/httpserver/**, web/src/proxy.ts, web/src/lib/api/**,
+#                        web/next.config.*; **/gateway/**; web/src/**/actions.ts
+#   seo-specialist       web/src/app/(public)/**, robots.ts, sitemap.ts, web/src/lib/routes.ts, web/src/lib/seo/**
+# Documents (*.md, *.log, docs/, .claude/, as for ecc-verify) count only as the module boundary
+# documents above: a change of other documents only gets no reviewer and a note.
+# Exit: 0 the route (also an empty one); 2 usage, not a git repository, or a range git can't read.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+usage: ecc-review-route [<git range>]
+       ecc-review-route --paths < paths
+EOF
+}
+bad() {
+	echo "ecc-review-route: $*" >&2
+	usage >&2
+	exit 2
+}
+
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+plugin=$(cd -- "$(dirname -- "$self")/.." && pwd)
+HOOK_INPUT='{}'
+# shellcheck source=../hooks/scripts/lib.sh
+. "$plugin/hooks/scripts/lib.sh" || { echo "ecc-review-route: can't load $plugin/hooks/scripts/lib.sh" >&2; exit 2; }
+
+ORDER=(code-reviewer go-reviewer typescript-reviewer database-reviewer security-reviewer seo-specialist)
+# The specialists' rules, tried in this order: reviewer, rule, extended regex on the path.
+SPECIALISTS='database-reviewer	migration	^backend/migrations/
+database-reviewer	SQL	\.sql$
+database-reviewer	sqlc config	(^|/)sqlc\.yaml$
+database-reviewer	repository	(^|/)repository/
+database-reviewer	worker	(^|/)delivery/worker/
+database-reviewer	database platform	^backend/internal/platform/(postgres|jobs|events)/
+database-reviewer	River command	^backend/cmd/(worker|rivermigrations)/
+security-reviewer	dependencies	(^|/)(go\.mod|go\.sum|package\.json|pnpm-lock\.yaml)$|^tools/tools\.lock$
+security-reviewer	secrets and config	^backend/internal/platform/config/|(^|/)\.env\.example$|^web/src/lib/env\.[^/]+$
+security-reviewer	HTTP edge and sessions	^backend/internal/platform/httpserver/|^web/src/proxy\.ts$|^web/src/lib/api/|^web/next\.config\.[^/]+$
+security-reviewer	external call	(^|/)gateway/
+security-reviewer	Server Action	^web/src/(.+/)?actions\.ts$
+seo-specialist	public page	^web/src/app/\(public\)/
+seo-specialist	robots or sitemap	(^|/)(robots|sitemap)\.ts$
+seo-specialist	public routes	^web/src/lib/routes\.ts$
+seo-specialist	SEO helpers	^web/src/lib/seo/'
+BOUNDARY='^backend/internal/[^/]+/contract/|^backend/\.go-arch-lint\.yml$'
+BOUNDARY_DOC='^docs/architecture/context-map\.md$|^backend/internal/[^/]+/CLAUDE\.md$'
+
+source=uncommitted range=""
+while (($#)); do
+	case "$1" in
+	-h | --help) usage; exit 0 ;;
+	--paths) [[ "$source" == uncommitted ]] || bad "one source only: a git range or --paths"; source=stdin ;;
+	-*) bad "unknown option: $1" ;;
+	*) [[ "$source" == uncommitted ]] || bad "one source only: a git range or --paths"; source=range range=$1 ;;
+	esac
+	shift
+done
+
+# The changed paths, from the repository root.
+paths=()
+if [[ "$source" == stdin ]]; then
+	while IFS= read -r p || [[ -n "$p" ]]; do
+		p=${p%$'\r'}
+		p=${p#./}
+		[[ -z "$p" ]] || paths+=("$p")
+	done
+else
+	root=$(git rev-parse --show-toplevel 2>/dev/null) || bad "not inside a git repository"
+	# git diff against one tree-ish (HEAD's tree, or a range of one commit) compares it with the
+	# working tree, which also holds the new files git diff doesn't name.
+	base=$(ecc_head_tree "$root") new_files=1 failed="git can't list the changes in $root"
+	if [[ "$source" == range ]]; then
+		base=$range failed="git can't read the range: $range"
+		git -C "$root" rev-parse -q --verify "$range^{tree}" >/dev/null 2>&1 || new_files=""
+	fi
+	list=$(
+		{
+			git -C "$root" -c core.quotePath=false diff --name-only --no-renames -z "$base" -- &&
+				if [[ -n "$new_files" ]]; then git -C "$root" -c core.quotePath=false ls-files -z --others --exclude-standard; fi
+		} 2>/dev/null | tr '\n\0' '?\n' | LC_ALL=C sort -u
+	) || bad "$failed"
+	[[ -z "$list" ]] || mapfile -t paths <<<"$list"
+fi
+
+declare -A why=()
+add() { [[ -n "${why[$1]:-}" ]] || why[$1]="$2: $3"; } # add <reviewer> <rule> <path> : the first match stays
+backend="" web=""
+route_path() {
+	local p=$1 reviewer rule re
+	if ecc_is_doc "$p"; then
+		[[ ! "$p" =~ $BOUNDARY_DOC ]] || add code-reviewer "module boundary" "$p"
+		return 0
+	fi
+	case "$p" in
+	backend/*) add go-reviewer "backend code" "$p"; backend=${backend:-$p} ;;
+	web/*) add typescript-reviewer "web code" "$p"; web=${web:-$p} ;;
+	api/openapi.yaml) add code-reviewer "the contract" "$p" ;;
+	*) add code-reviewer "code outside backend/ and web/" "$p" ;;
+	esac
+	[[ ! "$p" =~ $BOUNDARY ]] || add code-reviewer "module boundary" "$p"
+	[[ -z "$backend" || -z "$web" ]] || add code-reviewer "both halves" "$backend, $web"
+	while IFS=$'\t' read -r reviewer rule re; do
+		[[ ! "$p" =~ $re ]] || add "$reviewer" "$rule" "$p"
+	done <<<"$SPECIALISTS"
+}
+for p in ${paths[@]+"${paths[@]}"}; do route_path "$p"; done
+
+if ((${#paths[@]} == 0)); then
+	echo "# no changed paths"
+elif ((${#why[@]} == 0)); then
+	echo "# documents only: no reviewers; run the documents check"
+fi
+for r in "${ORDER[@]}"; do
+	[[ -z "${why[$r]:-}" ]] || printf '%s\t%s\n' "$r" "${why[$r]}"
+done
