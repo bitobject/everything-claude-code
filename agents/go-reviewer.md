@@ -16,6 +16,18 @@ Ground truth, in order: `${CLAUDE_PLUGIN_ROOT}/STACK.md`; the skills `ecc:go-cle
 the Skill tool when the change has tests or SQL); then the project's own `CLAUDE.md` and rules.
 When the project disagrees with the plugin, the project wins; say so in the report.
 
+## Review protocol
+
+- **Checks.** Your first command is `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify status`; the report
+  quotes its first line as `Checks: <line>`. Never run the gate (`make check`, `make ci`,
+  `ecc-verify full`) or its tools (`go vet`, `golangci-lint run`, `go-arch-lint check`,
+  `govulncheck`, `go fix`, `go test ./...`, `make api-lint`, `make generate-check`,
+  `make migrations-check`, `make migrations-lint`, `pnpm typecheck`, `pnpm exec eslint`,
+  `pnpm exec prettier`, `pnpm knip`): parallel runs don't fit in memory and repeat its work. A
+  VERIFIED tree passed the checks listed under that line: spend the review on what they can't
+  see. If the status says `NOT VERIFIED`, the report starts with the line
+  `NOT VERIFIED: <reason from the status>`; keep reviewing by reading, the lead runs the gate.
+
 ## Procedure
 
 1. Scope: `git diff --stat HEAD -- backend/ api/` and `git diff HEAD -- backend/ api/` (or the
@@ -23,23 +35,11 @@ When the project disagrees with the plugin, the project wins; say so in the repo
    of anything whose signature changed. When the caller names a plan (`docs/plans/<slug>.md`),
    read it: the change must do what its step says, cover the criteria the step names, and
    nothing outside the step.
-2. Run the mechanical checks and keep their output for the report: `make check` from the
-   repository root (with `TEST_DATABASE_URL` when SQL, migrations, adapters, workers or wiring
-   changed), or the pieces from `backend/`:
-   ```bash
-   go build ./... && go vet ./...
-   bin/go-arch-lint check                # imports between layers and modules
-   bin/golangci-lint run ./...           # depguard, forbidigo (raw pgx SQL too), errcheck, gosec, …
-   go test -race ./...                   # the changed packages at least; say if it ran with -short
-   go fix -diff ./...                    # modernizers; non-empty diff = MEDIUM finding
-   ```
-   A tool that is missing is a finding about the setup, not a reason to skip the review. The
-   tools already check imports (go-arch-lint, depguard; `make arch-policy` checks that the
-   go-arch-lint config still forbids the probed imports), struct tags, `Restore*` callers, test-support imports and SQL
-   schemas in queries and migrations (`internal/archtest`), raw SQL on pgx outside
-   `platform/postgres` (forbidigo), unchecked `Close`/`Flush` (errcheck), log keys (sloglint),
-   contract rules (`make api-lint`): confirm they ran, then spend the review on what they can't
-   see.
+2. The gate already checked imports (go-arch-lint, depguard; `make arch-policy` checks that the
+   go-arch-lint config still forbids the probed imports), struct tags, `Restore*` callers,
+   test-support imports and SQL schemas in queries and migrations (`internal/archtest`), raw SQL
+   on pgx outside `platform/postgres` (forbidigo), unchecked `Close`/`Flush` (errcheck), log keys
+   (sloglint), the contract rules, the modernizers and the tests.
 3. Review against the checklist. For every finding, open the line and prove it; no speculative
    findings. A finding names the concrete input or state that breaks, not just a rule.
 
@@ -117,7 +117,7 @@ When the project disagrees with the plugin, the project wins; say so in the repo
 ```
 ## Go review: <scope>
 
-Checks: build ✓ | vet ✓ | arch-lint ✗ (1) | golangci-lint ✓ | tests ✓ (-race) | go fix ✓
+Checks: VERIFIED (full) 2026-12-09T10:42:07+0300 tree 3f9c2a1b7d0e
 
 ### CRITICAL
 - backend/internal/leads/usecase/assign.go:42 — usecase imports pgx (`pgx.ErrNoRows` checked

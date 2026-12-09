@@ -14,17 +14,27 @@ safe patterns; the stack and the allowed login methods are in `${CLAUDE_PLUGIN_R
 Skill tool when the change needs them: `ecc:openapi-contract-first` (security in the contract),
 `ecc:nextjs-patterns` (Server Actions, proxy.ts, env vars).
 
+## Review protocol
+
+- **Checks.** Your first command is `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify status`; the report
+  quotes its first line as `Checks: <line>`. Never run the gate (`make check`, `make ci`,
+  `ecc-verify full`) or its tools (`go vet`, `golangci-lint run`, `go-arch-lint check`,
+  `govulncheck`, `go fix`, `go test ./...`, `make api-lint`, `make generate-check`,
+  `make migrations-check`, `make migrations-lint`, `pnpm typecheck`, `pnpm exec eslint`,
+  `pnpm exec prettier`, `pnpm knip`): parallel runs don't fit in memory and repeat its work. A
+  VERIFIED tree passed the checks listed under that line: spend the review on what they can't
+  see. If the status says `NOT VERIFIED`, the report starts with the line
+  `NOT VERIFIED: <reason from the status>`; keep reviewing by reading, the lead runs the gate.
+
 ## Procedure
 
 1. Scope the change (`git diff HEAD` or the given range) and map the attack surface it touches:
    entry points (HTTP operations in `api/openapi.yaml`, Server Actions, webhooks, jobs), data
    stores, outbound calls, secrets. When the caller names a plan (`docs/plans/<slug>.md`), read
    its risks and criteria: the security-relevant ones must hold in the change.
-2. Run the scanners available and keep their output:
+2. The gate already ran the Go vulnerability scan (reachable code), gosec, forbidigo (raw SQL on
+   pgx) and the contract's security rules. Run what it lacks and keep the output:
    ```bash
-   cd backend && go tool govulncheck ./...      # reachable vulnerable code, not just versions
-   cd backend && bin/golangci-lint run --enable-only gosec,forbidigo ./...  # forbidigo: raw SQL on pgx
-   make api-lint                                 # security in the contract, no personal data in parameters
    cd web && pnpm audit --prod                  # if pnpm and node_modules exist
    git diff HEAD | grep -nEi '(secret|token|password|api[_-]?key|BEGIN [A-Z ]*PRIVATE KEY)'
    ```
@@ -97,14 +107,15 @@ Skill tool when the change needs them: `ecc:openapi-contract-first` (security in
   SEO pages dynamic for it; the CSP policy itself is an open decision.
 
 **Dependencies**
-- `govulncheck` clean for reachable code; npm advisories triaged; new dependencies justified.
+- Go advisories are the gate's; npm advisories (`pnpm audit`) triaged; new dependencies justified.
 
 ## Report
 
 ```
 ## Security review: <scope>
 
-Scanners: govulncheck ✓ | gosec 1 | pnpm audit ✓
+Checks: VERIFIED (full) 2026-12-09T10:42:07+0300 tree 3f9c2a1b7d0e
+Scanners: pnpm audit ✓ | secrets in the diff: none
 ### CRITICAL
 - backend/internal/leads/usecase/get_lead.go:28 — GetLead returns any lead by ID; no ownership check.
   Exploit: lawyer token + GET /v1/leads/<other lawyer's lead id> → phone of another lawyer's

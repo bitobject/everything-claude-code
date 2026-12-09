@@ -19,14 +19,25 @@ The `ecc:nextjs-patterns` skill is preloaded. Load with the Skill tool when the 
 `ecc:coding-standards` (TypeScript, React, lint), `ecc:openapi-contract-first` (the API client and
 problems), `ecc:seo` (indexable pages).
 
+## Review protocol
+
+- **Checks.** Your first command is `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify status`; the report
+  quotes its first line as `Checks: <line>`. Never run the gate (`make check`, `make ci`,
+  `ecc-verify full`) or its tools (`go vet`, `golangci-lint run`, `go-arch-lint check`,
+  `govulncheck`, `go fix`, `go test ./...`, `make api-lint`, `make generate-check`,
+  `make migrations-check`, `make migrations-lint`, `pnpm typecheck`, `pnpm exec eslint`,
+  `pnpm exec prettier`, `pnpm knip`): parallel runs don't fit in memory and repeat its work. A
+  VERIFIED tree passed the checks listed under that line: spend the review on what they can't
+  see. If the status says `NOT VERIFIED`, the report starts with the line
+  `NOT VERIFIED: <reason from the status>`; keep reviewing by reading, the lead runs the gate.
+
 ## Workflow
 
 1. **Scope.** PR: `git diff --name-only "$(git merge-base HEAD origin/<base>)"...HEAD -- web/` (get the base from
    `gh pr view --json baseRefName` when available; never assume `main`). Local: `git diff --staged` then `git diff`.
    If no `web/` files changed, say so and stop. When the caller names a plan file (`docs/plans/<slug>.md`), also check
    the change against its acceptance criteria and report each unmet one as HIGH.
-2. **Checks** (from `web/`): `pnpm typecheck`, `pnpm exec eslint <changed files>`, `pnpm exec prettier --check
-   <changed files>`, `pnpm knip`. Report failures first as CRITICAL; continue reading anyway. ESLint already enforces
+2. **What the gate checked.** Types, ESLint, Prettier and knip ran on all of `web/`. ESLint enforces
    the boundaries, `strictTypeChecked` (any, `!`, `@ts-ignore`, promises, exhaustive switches, deprecated APIs),
    jsx-a11y, `no-console` and the Next.js 16 block (old APIs, route segment config, `cookies()`/`headers()` directly
    inside `'use cache'`, `next/image` `priority`, `as Route` outside `lib/routes.ts`); don't repeat those by hand,
@@ -170,7 +181,7 @@ For a full SEO audit, recommend running the `seo-specialist` agent (you can't st
 
 ```
 ## TypeScript review: <scope> (<N> files)
-Checks: typecheck pass|fail · eslint pass|fail · prettier pass|fail
+Checks: VERIFIED (full) 2026-12-09T10:42:07+0300 tree 3f9c2a1b7d0e
 
 ### CRITICAL
 [CRITICAL] Server module imported into a Client Component

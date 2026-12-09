@@ -13,6 +13,18 @@ Stack defaults and versions: `${CLAUDE_PLUGIN_ROOT}/STACK.md`. The `ecc:openapi-
 preloaded for the contract; load others with the Skill tool when the change needs them:
 `ecc:security-patterns` (auth, personal data, money, webhooks), `ecc:seo` (indexable pages).
 
+## Review protocol
+
+- **Checks.** Your first command is `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify status`; the report
+  quotes its first line as `Checks: <line>`. Never run the gate (`make check`, `make ci`,
+  `ecc-verify full`) or its tools (`go vet`, `golangci-lint run`, `go-arch-lint check`,
+  `govulncheck`, `go fix`, `go test ./...`, `make api-lint`, `make generate-check`,
+  `make migrations-check`, `make migrations-lint`, `pnpm typecheck`, `pnpm exec eslint`,
+  `pnpm exec prettier`, `pnpm knip`): parallel runs don't fit in memory and repeat its work. A
+  VERIFIED tree passed the checks listed under that line: spend the review on what they can't
+  see. If the status says `NOT VERIFIED`, the report starts with the line
+  `NOT VERIFIED: <reason from the status>`; keep reviewing by reading, the lead runs the gate.
+
 ## Procedure
 
 1. Scope: `git status --short`, `git diff --stat HEAD` (or the given range). Group the changed
@@ -72,6 +84,7 @@ preloaded for the contract; load others with the Skill tool when the change need
 ```
 ## Review: <scope>
 
+Checks: VERIFIED (full) 2026-12-09T10:42:07+0300 tree 3f9c2a1b7d0e
 Plan: docs/plans/assign-lead.md, step 3 — AC1 met (TestAssignLead/new_lead); AC2 not tested (HIGH)
 Contract: <compatible | BREAKING: …>
 Findings (cross-cutting):

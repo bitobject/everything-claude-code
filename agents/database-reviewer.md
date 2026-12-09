@@ -14,18 +14,29 @@ check against are in the `ecc:postgres-patterns` skill (preloaded), the tests in
 `ecc:golang-testing` (load it with the Skill tool when the change has tests). You report
 findings; you do not edit files.
 
+## Review protocol
+
+- **Checks.** Your first command is `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify status`; the report
+  quotes its first line as `Checks: <line>`. Never run the gate (`make check`, `make ci`,
+  `ecc-verify full`) or its tools (`go vet`, `golangci-lint run`, `go-arch-lint check`,
+  `govulncheck`, `go fix`, `go test ./...`, `make api-lint`, `make generate-check`,
+  `make migrations-check`, `make migrations-lint`, `pnpm typecheck`, `pnpm exec eslint`,
+  `pnpm exec prettier`, `pnpm knip`): parallel runs don't fit in memory and repeat its work. A
+  VERIFIED tree passed the checks listed under that line: spend the review on what they can't
+  see. If the status says `NOT VERIFIED`, the report starts with the line
+  `NOT VERIFIED: <reason from the status>`; keep reviewing by reading, the lead runs the gate.
+
 ## Gather context
 
 ```bash
 # from the repo root
 git diff --name-only origin/main...HEAD -- backend/migrations backend/sqlc.yaml 'backend/internal/*/repository/postgres' 'backend/internal/*/queries'
 git diff --diff-filter=MRD origin/main...HEAD -- backend/migrations   # any output = an applied migration was changed
-make generate-check      # sqlc and OpenAPI output current
-make migrations-check    # no version twice (CI: no timestamp-named file left)
-make migrations-lint     # squawk: locks, table rewrites, unsafe statements
-# from backend/, with TEST_DATABASE_URL set (say so if you could not)
-go test -race -count=1 ./internal/<module>/... ./internal/archtest/ ./migrations/
 ```
+
+The gate already checked that the sqlc and OpenAPI output is current, migration versions,
+squawk's rules (locks, table rewrites, unsafe statements), the SQL schemas of queries and
+migrations (`internal/archtest`) and the tests.
 
 Read the whole adapter and its queries, not only the diff: a new query is often wrong because of
 how the adapter uses it (missing transaction, wrong error mapping). When the caller names a plan
@@ -60,7 +71,7 @@ If a database is available (`TEST_DATABASE_URL`), check plans on realistic data 
 - PostgreSQL 18-only syntax in a file sqlc reads (virtual generated columns, `NOT ENFORCED`,
   `WITHOUT OVERLAPS`, `RETURNING old/new`) → HIGH: sqlc 1.31 parses PG 17 and `generate` breaks.
 - A file name still a timestamp at merge time, or a version used twice → HIGH
-  (`make migrations-fix`, `make migrations-check`).
+  (`make migrations-fix`).
 - A River upgrade in `go.mod` without the new `*_river_*.sql` files (`go run
   ./cmd/rivermigrations`), or a hand-edited River file → HIGH (`migrations/river_test.go`).
 - An append-only table (ledger, audit log) without `REVOKE UPDATE, DELETE … FROM app_runtime` →
@@ -108,7 +119,7 @@ If a database is available (`TEST_DATABASE_URL`), check plans on realistic data 
   (equality columns first, then range; partial index for hot subsets).
 - Any SQL built with string concatenation or `fmt.Sprintf` outside sqlc → CRITICAL unless it is a
   sanitized identifier (`pgx.Identifier{...}.Sanitize()`) in tooling.
-- `make generate-check` clean; `sqlcgen/` not edited by hand; overrides map `uuid` to stdlib
+- `sqlcgen/` not edited by hand; overrides map `uuid` to stdlib
   `uuid.UUID` and `timestamptz` to `time.Time`; `omit_unused_structs: true`.
 
 ### Repository adapters - HIGH
@@ -161,6 +172,8 @@ If a database is available (`TEST_DATABASE_URL`), check plans on realistic data 
 ## Report
 
 ```text
+Checks: VERIFIED (full) 2026-12-09T10:42:07+0300 tree 3f9c2a1b7d0e
+
 [SEVERITY] path/to/file.sql:12 — what is wrong
 Why: the concrete failure (lock, data loss, wrong status code, race)
 Fix: the exact change (SQL or Go)

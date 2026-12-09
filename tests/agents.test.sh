@@ -171,5 +171,109 @@ out=$(grep -rn -E 'tool ==|~/\.claude/skills/' "$ROOT/skills" "$ROOT/commands" "
 [[ ! -e "$ROOT/skills/strategic-compact/suggest-compact.sh" ]] && grep -q 'suggest-compact.sh' "$ROOT/hooks/hooks.json"
 check "strategic-compact: the hook ships in hooks.json, not as a script to wire by hand" $?
 
+# --- reviewers take the checks from the ledger (docs/plans/ecc-review-flow.md, AC11) -------------
+REVIEWERS=(go-reviewer database-reviewer security-reviewer typescript-reviewer code-reviewer seo-specialist)
+# The gate and its tools (AC11) as Python regular expressions: only the Review protocol block names them.
+GATE=('make check\b' 'make ci\b' 'ecc-verify full' 'go vet' 'golangci-lint run' 'go-arch-lint check'
+	'govulncheck' 'make api-lint' 'make generate-check' 'make migrations-check' 'make migrations-lint'
+	'go fix' 'go test[^`\n]*\.\.\.' 'pnpm typecheck' 'pnpm exec eslint' 'pnpm exec prettier' 'pnpm knip')
+# The gate under its other names (make and pnpm targets, other ecc-verify modes): no definition names
+# them outside the block either, and the block doesn't need to list them. `make arch-policy` is
+# another target: go-reviewer says what it checks.
+GATE_ALIASES=('make (test|vet|lint|arch|vuln|fix-check)(?![\w-])' 'pnpm (check|lint|format|test|build)\b'
+	'ecc-verify (pre-pr|quick)' 'ecc-verify\b(?!`? status)')
+# rp <mode> <file> [patterns...] : the `## Review protocol` section, from its heading to the next `## `
+# heading. Modes: count (of such headings), block (its text), missing (each pattern the block doesn't
+# match), unforbidden (each pattern the block's sentence that starts with `Never run` doesn't match),
+# outside (`<line>: <pattern>` for each match outside the block; "no block" without one).
+rp() {
+	python3 -I -c '
+import re, sys
+mode, path, pats = sys.argv[1], sys.argv[2], sys.argv[3:]
+lines = open(path, encoding="utf-8").read().split("\n")
+heads = [i for i, l in enumerate(lines) if l == "## Review protocol"]
+if mode == "count":
+    print(len(heads))
+    sys.exit(0)
+start = heads[0] if heads else len(lines)
+end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+block = "\n".join(lines[start:end]).strip()
+if mode == "block":
+    print(block)
+elif mode == "missing":
+    print("\n".join(p for p in pats if not re.search(p, block)))
+elif mode == "unforbidden":
+    m = re.search(r"\bNever run .*?\.(?=\s+[A-Z]|\s*$)", " ".join(block.split()))
+    print("\n".join(p for p in pats if not (m and re.search(p, m.group(0)))))
+elif mode == "outside":
+    if not heads:
+        print("no block")
+    for n, line in enumerate(lines):
+        for p in pats:
+            if not start <= n < end and re.search(p, line):
+                print("%d: %s" % (n + 1, p))
+' "$@"
+}
+# fence <file> <heading> : the commands of the first fenced block after `## <heading>`, one per line,
+# comments dropped.
+fence() {
+	python3 -I -c '
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+i = lines.index("## " + sys.argv[2]) if "## " + sys.argv[2] in lines else len(lines)
+while i < len(lines) and not lines[i].lstrip().startswith("```"):
+    i += 1
+for line in lines[i + 1:]:
+    s = re.sub(r"\s+#.*$", "", line.strip())
+    if s.startswith("```"):
+        break
+    if s and not s.startswith("#"):
+        print(s)
+' "$1" "$2"
+}
+for a in "${REVIEWERS[@]}"; do
+	f="$ROOT/agents/$a.md"
+	n=$(rp count "$f") b=$(rp block "$f")
+	[[ "$n" == 1 && "$b" == *$'\n'* ]]; check "$a: has the Review protocol block" $? "$n headings"
+	grep -qF '`${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify status`' <<<"$b" && grep -q 'first command' <<<"$b" &&
+		grep -qF '`Checks: <line>`' <<<"$b" && grep -qF '`NOT VERIFIED: <reason from the status>`' <<<"$b"
+	check "$a: the block names ecc-verify status and NOT VERIFIED" $?
+	out=$(rp missing "$f" "${GATE[@]}")
+	[[ -z "$out" ]]; check "$a: the block names every gate command" $? "$(tr '\n' ' ' <<<"$out")"
+	bf=$(tr -s '[:space:]' ' ' <<<"$b") out=$(rp unforbidden "$f" "${GATE[@]}")
+	[[ "$bf" == *'Never run the gate ('* && "$bf" == *"parallel runs don't fit in memory"* &&
+		"$bf" == *'reviewing by reading, the lead runs the gate'* && -z "$out" &&
+		"$bf" == *"A VERIFIED tree passed the checks listed under that line: spend the review on what they can't see."* ]]
+	check "$a: the block forbids running the gate, says why and who runs it" $? "not after Never run: $(tr '\n' ' ' <<<"$out")"
+	out=$(rp outside "$f" "${GATE[@]}" "${GATE_ALIASES[@]}")
+	[[ -z "$out" ]]; check "$a: no gate command outside the block" $? "$(tr '\n' ' ' <<<"$out")"
+	out=$(grep -n '^Checks: ' "$f") # the format of `ecc-verify status` for a verified tree
+	[[ $(grep -c . <<<"$out") == 1 ]] &&
+		grep -qE '^[0-9]+:Checks: VERIFIED \((full|pre-pr)\) [0-9-]{10}T[0-9:]{8}[+-][0-9]{4} tree [0-9a-f]{12}$' <<<"$out"
+	check "$a: the report example quotes the status in its one Checks line" $? "$(tr '\n' ' ' <<<"$out")"
+done
+first=$(rp block "$ROOT/agents/${REVIEWERS[0]}.md") differ=()
+for a in "${REVIEWERS[@]:1}"; do
+	[[ "$(rp block "$ROOT/agents/$a.md")" == "$first" ]] || differ+=("$a")
+done
+[[ "$first" == *$'\n'* && ${#differ[@]} == 0 ]]
+check "reviewers: the block is identical in the six definitions" $? "differs from ${REVIEWERS[0]}: ${differ[*]-}"
+cmds=$(fence "$ROOT/agents/security-reviewer.md" Procedure)
+[[ $(wc -l <<<"$cmds") == 2 ]] && grep -qx 'cd web && pnpm audit --prod' <<<"$cmds" &&
+	grep -q '^git diff HEAD | grep .*PRIVATE KEY' <<<"$cmds"
+check "security-reviewer keeps pnpm audit and the secrets scan, its only commands" $? "$(tr '\n' ';' <<<"$cmds")"
+cmds=$(fence "$ROOT/agents/database-reviewer.md" 'Gather context')
+grep -q '^git diff --diff-filter=MRD .* -- backend/migrations$' <<<"$cmds" && ! grep -qv '^git diff ' <<<"$cmds" &&
+	grep -qF 'EXPLAIN (ANALYZE, BUFFERS)' "$ROOT/agents/database-reviewer.md"
+check "database-reviewer keeps the applied-migration diff and EXPLAIN, its only commands git diff" $? "$(tr '\n' ';' <<<"$cmds")"
+scope=$(awk '/^## /{f = ($0 == "## Scope first"); next} f' "$ROOT/agents/seo-specialist.md" | tr -s '[:space:]' ' ')
+[[ "$scope" == *'live check or a programmatic content review'* && "$scope" == *'`Checks:` line speaks only for the local'* &&
+	"$scope" == *'`NOT VERIFIED`'* ]]
+check "seo-specialist: in a live check or a content review the Checks line is about the local tree only" $?
+sp="$ROOT/skills/security-patterns/SKILL.md"
+grep -qx '## Scanners (the gate and CI run them)' "$sp" && ! grep -q 'in the review)' "$sp" &&
+	grep -q '^cd web && pnpm audit --prod .*# .*not in the gate: the security review runs it$' "$sp"
+check "security-patterns: the scanners belong to the gate and CI; the review runs only pnpm audit" $?
+
 echo "--- $pass passed, $fail failed"
 [[ $fail == 0 ]]

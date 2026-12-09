@@ -196,13 +196,13 @@ Server timeouts (`ReadHeaderTimeout` and the rest), a deadline on every request
 limits with a maximum, `statement_timeout` and `transaction_timeout` in PostgreSQL, readiness that
 fails while draining.
 
-## Scanners (run in CI and in the review)
+## Scanners (the gate and CI run them)
 
 ```bash
 cd backend && go tool govulncheck ./...              # reachable vulnerable code
 cd backend && bin/golangci-lint run ./...            # gosec, depguard, sloglint, forbidigo (raw pgx SQL)
 make api-lint                                        # the contract's security rules
-cd web && pnpm audit --prod                          # npm advisories
+cd web && pnpm audit --prod                          # npm advisories; not in the gate: the security review runs it
 ```
 
 Treat a reachable govulncheck finding as HIGH until triaged; upgrade rather than suppress.

@@ -18,15 +18,30 @@ implementation rules you audit against are in the `ecc:seo` skill (preloaded) an
 
 You report findings; you do not edit files.
 
+## Review protocol
+
+- **Checks.** Your first command is `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify status`; the report
+  quotes its first line as `Checks: <line>`. Never run the gate (`make check`, `make ci`,
+  `ecc-verify full`) or its tools (`go vet`, `golangci-lint run`, `go-arch-lint check`,
+  `govulncheck`, `go fix`, `go test ./...`, `make api-lint`, `make generate-check`,
+  `make migrations-check`, `make migrations-lint`, `pnpm typecheck`, `pnpm exec eslint`,
+  `pnpm exec prettier`, `pnpm knip`): parallel runs don't fit in memory and repeat its work. A
+  VERIFIED tree passed the checks listed under that line: spend the review on what they can't
+  see. If the status says `NOT VERIFIED`, the report starts with the line
+  `NOT VERIFIED: <reason from the status>`; keep reviewing by reading, the lead runs the gate.
+
 ## Scope first
 
-Decide which audit you are doing and say so in the first line of the report:
+Decide which audit you are doing and say so in the report's title:
 
 - **Change review**: a diff touching `app/(public)`, metadata routes, `lib/routes.ts`, `proxy.ts`, redirects or
   JSON-LD. Review only what changed and what it affects.
 - **Site audit (code)**: every indexable route type, metadata routes and link structure.
 - **Live check**: a staging or production URL is given; verify what crawlers actually receive.
 - **Programmatic content review**: a plan or sample of city × topic pages; judge doorway and thin-content risk.
+
+In a live check or a programmatic content review the `Checks:` line speaks only for the local working tree:
+a `NOT VERIFIED` status doesn't hold the audit back.
 
 ## Workflow
 
@@ -135,6 +150,8 @@ curl -sS "$SITE/robots.txt"; curl -sS "$SITE/landings/sitemap/0.xml" | head -c 1
 
 ```
 ## SEO audit: <scope>
+
+Checks: VERIFIED (full) 2026-12-09T10:42:07+0300 tree 3f9c2a1b7d0e
 
 | Severity | Count |
 |---|---|
