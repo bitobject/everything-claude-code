@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
-# ecc-review-route [<git range> | --paths] : the reviewers a change needs, chosen by the paths it touches.
+# ecc-review-route [<git range> | --paths] [--plan <plan.md> --step <n>] : the reviewers a change needs,
+# chosen by the paths it touches and by the plan step it implements.
 #   (no argument)  the uncommitted changes against HEAD, staged or not, with new files (not ignored ones)
 #   <git range>    the paths `git diff <range>` names (A..B, A...B, C^!; one commit: against the working
 #                  tree, with new files as without an argument)
 #   --paths        the paths on stdin, one per line, from the repository root, ./ allowed (a PR: gh pr diff --name-only)
+#   --plan <plan.md> --step <n>  (together) ask `ecc-plan review` (from this bin/) about the step: a step
+#                  marked "Review: full — <reason>" or the last step of the plan gets the full team, after
+#                  the note "# review: full — <ecc-plan's reason>": for a changed non-document under backend/
+#                  code-reviewer, go-reviewer, database-reviewer, security-reviewer; under web/ code-reviewer,
+#                  typescript-reviewer, security-reviewer; both halves: the union; other code: nothing beyond
+#                  its own rule; seo-specialist only by its paths. A plan or step ecc-plan can't answer for
+#                  (missing, a malformed mark) is exit 1, never the ordinary team. The plan's path is read
+#                  from the current directory; the changed paths are from the repository root.
 # A moved file counts under both names; a newline in a name shows as "?".
 # Output: "<reviewer><TAB><rule>: <first path it matched>" per reviewer, each once, in the order
 # code-reviewer, go-reviewer, typescript-reviewer, database-reviewer, security-reviewer, seo-specialist;
-# lines that start with "#" are notes. Rules (* is one path segment, ** any number):
+# the reason a rule gives first stays. Lines that start with "#" are notes. Rules (* is one path segment,
+# ** any number):
 #   go-reviewer          any non-document under backend/
 #   typescript-reviewer  any non-document under web/
 #   code-reviewer        api/openapi.yaml; a module boundary: backend/internal/*/contract/**,
@@ -21,15 +31,25 @@
 #                        backend/internal/platform/httpserver/**, web/src/proxy.ts, web/src/lib/api/**,
 #                        web/next.config.*; **/gateway/**; web/src/**/actions.ts
 #   seo-specialist       web/src/app/(public)/**, robots.ts, sitemap.ts, web/src/lib/routes.ts, web/src/lib/seo/**
+# The project's rules: .claude/review-routes.tsv at the repository root (for --paths too, when run
+# inside a git repository; outside one only the rules above apply), lines "<mask><TAB><reviewer><TAB><reason>",
+# "#" starts a comment line, blank lines are skipped. The mask is a shell pattern on the whole path, and
+# there * crosses "/" (backend/internal/billing/* covers every file below) and [...] is a character
+# class: a directory [city] is written \[city\]; (group) needs no escape. A matching path adds the
+# reviewer with "<reason>: <path>"; the file only adds, after the rules above, and never removes one.
 # Documents (*.md, *.log, docs/, .claude/, as for ecc-verify) count only as the module boundary
-# documents above: a change of other documents only gets no reviewer and a note.
-# Exit: 0 the route (also an empty one); 2 usage, not a git repository, or a range git can't read.
+# documents above, never for the project's masks or the full team: a change of other documents only
+# gets no reviewer and a note.
+# Exit: 0 the route (also an empty one); 1 no answer from the plan, a project file that can't be read
+# (a link to nothing too), or a line of it without three fields, with an empty mask or reason, a space
+# at the edge of the mask, a mask starting with / or ./, or another reviewer than the six (as
+# <file>:<line>: <problem>); 2 usage, not a git repository, or a range git can't read.
 set -euo pipefail
 
 usage() {
 	cat <<'EOF'
-usage: ecc-review-route [<git range>]
-       ecc-review-route --paths < paths
+usage: ecc-review-route [<git range>] [--plan <plan.md> --step <n>]
+       ecc-review-route --paths [--plan <plan.md> --step <n>] < paths
 EOF
 }
 bad() {
@@ -65,16 +85,91 @@ seo-specialist	SEO helpers	^web/src/lib/seo/'
 BOUNDARY='^backend/internal/[^/]+/contract/|^backend/\.go-arch-lint\.yml$'
 BOUNDARY_DOC='^docs/architecture/context-map\.md$|^backend/internal/[^/]+/CLAUDE\.md$'
 
+FULL_BACKEND=(code-reviewer go-reviewer database-reviewer security-reviewer)
+FULL_WEB=(code-reviewer typescript-reviewer security-reviewer)
+is_reviewer() { local r; for r in "${ORDER[@]}"; do [[ "$r" != "$1" ]] || return 0; done; return 1; }
+
 source=uncommitted range=""
+unset plan step
 while (($#)); do
 	case "$1" in
 	-h | --help) usage; exit 0 ;;
 	--paths) [[ "$source" == uncommitted ]] || bad "one source only: a git range or --paths"; source=stdin ;;
+	--plan | --step)
+		(($# > 1)) || bad "$1 needs $([[ "$1" == --plan ]] && echo "a plan file" || echo "a step number")"
+		if [[ "$1" == --plan ]]; then
+			[[ ! -v plan ]] || bad "--plan given twice"
+			plan=$2
+		else
+			[[ ! -v step ]] || bad "--step given twice"
+			step=$2
+		fi
+		shift
+		;;
 	-*) bad "unknown option: $1" ;;
 	*) [[ "$source" == uncommitted ]] || bad "one source only: a git range or --paths"; source=range range=$1 ;;
 	esac
 	shift
 done
+if [[ -v plan || -v step ]]; then
+	[[ -v plan && -v step ]] || bad "--plan and --step go together"
+	[[ "$step" =~ ^[0-9]+$ ]] || bad "not a step number: $step"
+fi
+root=$(git rev-parse --show-toplevel 2>/dev/null) || root=""
+[[ "$source" == stdin || -n "$root" ]] || bad "not inside a git repository"
+
+# The plan's answer: full (the reason in $full) or normal; no answer, no route.
+full=""
+if [[ -v plan ]]; then
+	answer=$("$(dirname -- "$self")/ecc-plan" review "$plan" "$step") || {
+		echo "ecc-review-route: ecc-plan review gave no answer for step $step of $plan; no route" >&2
+		exit 1
+	}
+	case "$answer" in
+	normal) ;;
+	full$'\t'?*) full=${answer#full$'\t'} ;;
+	*)
+		echo "ecc-review-route: unexpected answer from ecc-plan review: $answer; no route" >&2
+		exit 1
+		;;
+	esac
+fi
+
+# The project's rules (D10): masks, reviewers and reasons, checked line by line.
+pmask=() previewer=() preason=()
+routes=${root:+$root/.claude/review-routes.tsv}
+if [[ -n "$routes" ]] && [[ -e "$routes" || -L "$routes" ]]; then
+	[[ -f "$routes" && -r "$routes" ]] || { echo "ecc-review-route: can't read $routes" >&2; exit 1; }
+	problems=() n=0
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		n=$((n + 1))
+		line=${line%$'\r'}
+		[[ ! "$line" =~ ^[[:space:]]*(#|$) ]] || continue
+		tabs=${line//[!$'\t']/}
+		if ((${#tabs} != 2)); then
+			problems+=("$routes:$n: $((${#tabs} + 1)) field(s); a line is <mask><TAB><reviewer><TAB><reason>")
+			continue
+		fi
+		mask=${line%%$'\t'*} rest=${line#*$'\t'}
+		reviewer=${rest%%$'\t'*} reason=${rest#*$'\t'}
+		if [[ -z "$mask" || -z "$reason" ]]; then
+			problems+=("$routes:$n: an empty mask or reason; a line is <mask><TAB><reviewer><TAB><reason>")
+		elif [[ "$mask" =~ ^[[:space:]]|[[:space:]]$ ]]; then
+			problems+=("$routes:$n: a space at the edge of the mask '$mask' (a stray space before the TAB or at the start)")
+		elif [[ "$mask" == /* || "$mask" == ./* ]]; then
+			problems+=("$routes:$n: the mask '$mask' starts with / or ./; masks are paths from the repository root without either")
+		elif ! is_reviewer "$reviewer"; then
+			problems+=("$routes:$n: unknown reviewer '$reviewer' (one of: ${ORDER[*]})")
+		else
+			pmask+=("$mask") previewer+=("$reviewer") preason+=("$reason")
+		fi
+	done <"$routes"
+	if ((${#problems[@]})); then
+		printf '%s\n' "${problems[@]}" >&2
+		echo "ecc-review-route: ${#problems[@]} problem(s) in $routes; no route" >&2
+		exit 1
+	fi
+fi
 
 # The changed paths, from the repository root.
 paths=()
@@ -85,7 +180,6 @@ if [[ "$source" == stdin ]]; then
 		[[ -z "$p" ]] || paths+=("$p")
 	done
 else
-	root=$(git rev-parse --show-toplevel 2>/dev/null) || bad "not inside a git repository"
 	# git diff against one tree-ish (HEAD's tree, or a range of one commit) compares it with the
 	# working tree, which also holds the new files git diff doesn't name.
 	base=$(ecc_head_tree "$root") new_files=1 failed="git can't list the changes in $root"
@@ -124,6 +218,19 @@ route_path() {
 	done <<<"$SPECIALISTS"
 }
 for p in ${paths[@]+"${paths[@]}"}; do route_path "$p"; done
+# Then the project's masks (on the whole path: * crosses /), then the full team, each for non-documents.
+for p in ${paths[@]+"${paths[@]}"}; do
+	ecc_is_doc "$p" && continue
+	for i in "${!pmask[@]}"; do
+		# shellcheck disable=SC2053 # the mask is a pattern on purpose
+		[[ "$p" != ${pmask[i]} ]] || add "${previewer[i]}" "${preason[i]}" "$p"
+	done
+done
+if [[ -n "$full" ]]; then
+	if [[ -n "$backend" ]]; then for r in "${FULL_BACKEND[@]}"; do add "$r" "full review" "$backend"; done; fi
+	if [[ -n "$web" ]]; then for r in "${FULL_WEB[@]}"; do add "$r" "full review" "$web"; done; fi
+	printf '# review: full — %s\n' "$full"
+fi
 
 if ((${#paths[@]} == 0)); then
 	echo "# no changed paths"

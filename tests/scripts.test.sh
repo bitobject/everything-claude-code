@@ -299,9 +299,19 @@ check "plan review: a mark that doesn't start its own line → exit 1, not norma
 
 # --- ecc-review-route --------------------------------------------------------------------------
 R="$B/ecc-review-route"
-route() { # route <path>... : ecc-review-route --paths with the paths on stdin; output in $out, exit code in $rc
-	out=$(printf '%s\n' "$@" | "$R" --paths 2>&1)
+mkdir -p "$TMP/route-nogit" # outside git: --paths there uses the default rules only, whatever the caller's directory
+route() { # route <path>... : ecc-review-route --paths with the paths on stdin, outside git; output in $out, exit code in $rc
+	out=$(cd "$TMP/route-nogit" && printf '%s\n' "$@" | "$R" --paths 2>&1)
 	rc=$?
+}
+proute() { # proute <plan> <step> <path>... : route with --plan <plan> --step <step>
+	local plan=$1 step=$2
+	shift 2
+	out=$(cd "$TMP/route-nogit" && printf '%s\n' "$@" | "$R" --paths --plan "$plan" --step "$step" 2>&1)
+	rc=$?
+}
+no_route() { # no_route : no line of $out names a reviewer (a line with a TAB)
+	[[ "$out" != *$'\t'* ]]
 }
 alone() { # alone <path> <reviewer>=<rule>... : the route of the path alone is exactly these lines; else noted in $bad
 	local p=$1 want r
@@ -391,6 +401,77 @@ want=$out
 route ./backend/internal/platform/config/secret.go
 [[ $rc == 0 && "$out" == "$want" ]]; check "route: --paths accepts ./-prefixed paths" $? "$out"
 
+# --plan and --step: ecc-plan review decides; full adds the team of each changed half, seo-specialist
+# stays by paths, documents stay without reviewers; no answer from the plan means no route at all.
+lead=backend/internal/leads/entity/lead.go button=web/src/components/button.tsx
+proute "$P/marked.md" 2 "$lead"
+want=$'# review: full — marked: money: the balance changes
+code-reviewer\tfull review: '"$lead"$'
+go-reviewer\tbackend code: '"$lead"$'
+database-reviewer\tfull review: '"$lead"$'
+security-reviewer\tfull review: '"$lead"
+[[ $rc == 0 && "$out" == "$want" ]]; check "route: a marked step → the full backend team and the note with the reason" $? "$out"
+proute "$P/last.md" 2 "$button" "$lead" backend/migrations/1.sql
+want=$'# review: full — last step of the plan
+code-reviewer\tboth halves: '"$lead, $button"$'
+go-reviewer\tbackend code: '"$lead"$'
+typescript-reviewer\tweb code: '"$button"$'
+database-reviewer\tmigration: backend/migrations/1.sql
+security-reviewer\tfull review: '"$lead"
+[[ $rc == 0 && "$out" == "$want" ]]; check "route: the last step → the full team (both halves: the union, rules' reasons first)" $? "$out"
+proute "$P/lastmarked.md" 2 "$lead"
+want=$'# review: full — last step of the plan; marked: money: the balance changes
+code-reviewer\tfull review: '"$lead"$'
+go-reviewer\tbackend code: '"$lead"$'
+database-reviewer\tfull review: '"$lead"$'
+security-reviewer\tfull review: '"$lead"
+[[ $rc == 0 && "$out" == "$want" ]]; check "route: a marked last step → the full team, the note names the last step and the reason" $? "$out"
+proute "$P/marked.md" 2 "$button" web/src/app/sitemap.ts
+want=$'# review: full — marked: money: the balance changes
+code-reviewer\tfull review: '"$button"$'
+typescript-reviewer\tweb code: '"$button"$'
+security-reviewer\tfull review: '"$button"$'
+seo-specialist\trobots or sitemap: web/src/app/sitemap.ts'
+[[ $rc == 0 && "$out" == "$want" ]]; check "route: full on a web change → code, typescript, security (seo-specialist by paths)" $? "$out"
+proute "$P/marked.md" 2 docs/plans/x.md README.md backend/internal/leads/entity/notes.md
+want=$'# review: full — marked: money: the balance changes\n# documents only: no reviewers; run the documents check'
+[[ $rc == 0 && "$out" == "$want" ]]; check "route: full on documents only → no reviewers" $? "$out"
+bad=""
+for paths in "$lead" "$button" "$lead $button web/src/proxy.ts backend/migrations/1.sql" "docs/plans/x.md"; do
+	# shellcheck disable=SC2086 # the paths split on purpose
+	route $paths
+	want=$out
+	# shellcheck disable=SC2086
+	proute "$P/good.md" 1 $paths
+	[[ $rc == 0 && "$out" == "$want" ]] || bad+=$'\n'"$paths: exit $rc, got: ${out//$'\n'/ | }; without the plan: ${want//$'\n'/ | }"
+done
+[[ -z "$bad" ]]; check "route: an ordinary step with a plan → as without it" $? "$bad"
+bad=""
+proute "$P/nosuch.md" 2 "$lead"
+[[ $rc == 1 && "$out" == *"no such file: $P/nosuch.md"* ]] && no_route || bad+=$'\n'"no plan: exit $rc: $out"
+proute "$P/good.md" 9 "$lead"
+[[ $rc == 1 && "$out" == *"has no step 9"* ]] && no_route || bad+=$'\n'"no step: exit $rc: $out"
+[[ -z "$bad" ]]; check "route: a missing plan or step → exit 1, no fallback" $? "$bad"
+proute "$P/badmark.md" 2 "$lead"
+[[ $rc == 1 && "$out" == *"malformed 'Review:' line"* ]] && no_route; check "route: a malformed mark → exit 1, no ordinary team" $? "$out"
+proute "$P/marked.md" 2 Makefile scripts/x.sh
+want=$'# review: full — marked: money: the balance changes\ncode-reviewer\tcode outside backend/ and web/: Makefile'
+[[ $rc == 0 && "$out" == "$want" ]]; check "route: full on code outside both halves → the note, code-reviewer only" $? "$out"
+# An answer ecc-plan review never gives (through a copy of the plugin with a fake ecc-plan) is no route either.
+fakeroute="$TMP/routeplugin"
+mkdir -p "$fakeroute/bin" "$fakeroute/hooks/scripts"
+cp "$R" "$fakeroute/bin/" && cp "$ROOT/hooks/scripts/lib.sh" "$fakeroute/hooks/scripts/"
+printf '#!/usr/bin/env bash\nprintf "%%s" "$FAKE_REVIEW"\n' >"$fakeroute/bin/ecc-plan"
+chmod +x "$fakeroute/bin/ecc-plan"
+bad=""
+for a in full $'full\t' $'partial\tx' '' 'normal full'; do
+	out=$(cd "$TMP/route-nogit" && printf '%s\n' "$lead" | FAKE_REVIEW=$a "$fakeroute/bin/ecc-review-route" --paths --plan x.md --step 2 2>"$TMP/route.err")
+	rc=$?
+	err=$(<"$TMP/route.err")
+	[[ $rc == 1 && -z "$out" && "$err" == *"unexpected answer from ecc-plan review"* ]] || bad+=$'\n'"'$a': exit $rc: $out | $err"
+done
+[[ -z "$bad" ]]; check "route: an unknown answer from ecc-plan → exit 1, no ordinary team" $? "$bad"
+
 # git: a range, and the uncommitted changes with new files (staged or not; ignored ones don't count), from
 # a subdirectory, answer as --paths does for the same paths.
 g="$TMP/routerepo"
@@ -410,6 +491,10 @@ want=$'go-reviewer\tbackend code: backend/internal/leads/entity/lead.go\ndatabas
 gout=$(cd "$g/web" && "$R" HEAD~1..HEAD 2>&1)
 grc=$?
 [[ $grc == 0 && "$gout" == "$want" && "$out" == "$want" ]]; check "route: a git range answers as --paths does" $? "$gout"
+proute "$P/marked.md" 2 README.md backend/internal/leads/entity/lead.go backend/migrations/1.sql
+gout=$(cd "$g/web" && "$R" HEAD~1..HEAD --plan "$P/marked.md" --step 2 2>&1)
+grc=$?
+[[ $grc == 0 && "$gout" == "$out" && "$out" == "# review: full"* ]]; check "route: --plan with a git range answers as with --paths" $? "range: $gout | paths: $out"
 printf 'export const x = 1\n' >"$g/web/src/page.tsx"
 mkdir -p "$g/backend/internal/leads/repository/postgres" "$g/backend/internal/leads/gateway/sms"
 printf 'package postgres\n' >"$g/backend/internal/leads/repository/postgres/store.go"
@@ -459,6 +544,85 @@ gout2=$(cd "$n" && "$R" HEAD~1..HEAD 2>&1)
 want=$'code-reviewer\tcode outside backend/ and web/: x.md?docs/evil.go'
 [[ "$gout" == "$want" && "$gout2" == "$want" ]]; check "route: a name with a newline stays one path" $? "$gout | $gout2"
 
+# The project's file .claude/review-routes.tsv at the repository root: "<mask><TAB><reviewer><TAB><reason>",
+# * crosses /; it adds reviewers for non-documents and never removes one.
+pr="$TMP/routeproject"
+billing=backend/internal/billing/entity/balance.go
+mkdir -p "$pr/.claude" "$pr/backend/internal/billing/entity" "$pr/web/src"
+printf 'package entity\n' >"$pr/$billing"
+printf 'export {}\n' >"$pr/web/src/page.tsx"
+routes() { printf '%s\n' "$@" >"$pr/.claude/review-routes.tsv"; } # routes <line>... : the project's file
+proute_in() { # proute_in <dir> <path>... : --paths run in <dir>
+	local d=$1
+	shift
+	out=$(cd "$d" && printf '%s\n' "$@" | "$R" --paths 2>&1)
+	rc=$?
+}
+routes '# mask	reviewer	reason' '' $'backend/internal/billing/*\tsecurity-reviewer\tmoney\r'
+gitc -C "$pr" init -q && gitc -C "$pr" add -A && gitc -C "$pr" commit -qm one
+want=$'go-reviewer\tbackend code: '"$billing"$'\nsecurity-reviewer\tmoney: '"$billing"
+proute_in "$pr" "$billing" backend/internal/leads/entity/lead.go
+pout=$out prc=$rc
+proute_in "$pr" backend/internal/leads/entity/lead.go
+printf 'package entity // two\n' >"$pr/$billing"
+gout=$(cd "$pr/web" && "$R" 2>&1)
+grc=$?
+[[ $prc == 0 && "$pout" == "$want" && $rc == 0 && "$out" == $'go-reviewer\tbackend code: backend/internal/leads/entity/lead.go' &&
+	$grc == 0 && "$gout" == "$want" ]]
+check "route: the project file adds security-reviewer for its mask (* crosses /), for --paths and for git" $? "paths: $pout | other path: $out | git: $gout"
+proute_in "$pr/web" "$billing"
+pout=$out prc=$rc
+mkdir -p "$TMP/route-nogit-file/.claude"
+cp "$pr/.claude/review-routes.tsv" "$TMP/route-nogit-file/.claude/"
+proute_in "$TMP/route-nogit-file" "$billing"
+[[ $prc == 0 && "$pout" == "$want" && $rc == 0 && "$out" == $'go-reviewer\tbackend code: '"$billing" ]]
+check "route: --paths inside git reads the project file from the root; outside git, only the defaults" $? "in git: $pout | outside: $out"
+routes $'backend/internal/platform/httpserver/*\tcode-reviewer\tthe HTTP edge' $'backend/*\tgo-reviewer\tours'
+proute_in "$pr" backend/internal/platform/httpserver/middleware.go
+want=$'code-reviewer\tthe HTTP edge: backend/internal/platform/httpserver/middleware.go
+go-reviewer\tbackend code: backend/internal/platform/httpserver/middleware.go
+security-reviewer\tHTTP edge and sessions: backend/internal/platform/httpserver/middleware.go'
+pout=$out prc=$rc
+routes $'backend/*\tdatabase-reviewer\tours'
+proute_in "$pr" backend/internal/leads/entity/lead.go backend/migrations/1.sql
+want2=$'go-reviewer\tbackend code: backend/internal/leads/entity/lead.go\ndatabase-reviewer\tmigration: backend/migrations/1.sql'
+[[ $prc == 0 && "$pout" == "$want" && $rc == 0 && "$out" == "$want2" ]]
+check "route: the project file can't remove a default (nor change its reason, also from an earlier path)" $? "$pout | $out"
+routes $'*\tsecurity-reviewer\teverything'
+proute_in "$pr" docs/plans/x.md .claude/rules/a.md
+pout=$out prc=$rc
+proute_in "$pr" docs/plans/x.md Makefile
+want=$'code-reviewer\tcode outside backend/ and web/: Makefile\nsecurity-reviewer\teverything: Makefile'
+[[ $prc == 0 && "$pout" == "# documents only: no reviewers; run the documents check" && $rc == 0 && "$out" == "$want" ]]
+check "route: the project file doesn't name a reviewer for a document" $? "documents: $pout | with Makefile: $out"
+routes '# a comment' $'backend/*\tlawyer-reviewer\tlaw' $'backend/*\tsecurity-reviewer' $'backend/*\tsecurity-reviewer\tmoney\textra' \
+	$'backend/*\t\tsecurity-reviewer' $'web/*\tsecurity-reviewer\tweb' $'web/*\tdatabase-reviewer security-reviewer\ttwo' \
+	$'\tsecurity-reviewer\tmoney' $'backend/*\tsecurity-reviewer\t' \
+	$' backend/*\tsecurity-reviewer\tmoney' $'backend/* \tsecurity-reviewer\tmoney' $'./backend/*\tsecurity-reviewer\tmoney' \
+	$'/backend/*\tsecurity-reviewer\tmoney' $'web/src/*\tseo-specialist\tpages'
+proute_in "$pr" "$billing"
+f="$pr/.claude/review-routes.tsv"
+lines=""
+for i in {1..14}; do [[ "$out" != *"$f:$i: "* ]] || lines+=" $i"; done
+[[ $rc == 1 && "$out" == *"$f:2: "*"lawyer-reviewer"* && "$lines" == " 2 3 4 5 7 8 9 10 11 12 13" ]] && no_route
+check "route: an unknown reviewer, a short line, an empty field, a space at a mask's edge or a mask from / or ./ → file:line, exit 1" $? "lines:$lines | $out"
+# In a mask [...] is a character class: a directory [city] is written \[city\]; (group) is plain.
+routes $'web/src/app/[city]/*\tsecurity-reviewer\ta class' $'web/src/app/\\[city\\]/*\tseo-specialist\tcity pages' \
+	$'web/src/app/(shop)/*\tdatabase-reviewer\tthe shop'
+proute_in "$pr" "web/src/app/[city]/page.tsx" "web/src/app/(shop)/page.tsx"
+pout=$out prc=$rc
+proute_in "$pr" web/src/app/c/page.tsx
+want=$'typescript-reviewer\tweb code: web/src/app/[city]/page.tsx
+database-reviewer\tthe shop: web/src/app/(shop)/page.tsx
+seo-specialist\tcity pages: web/src/app/[city]/page.tsx'
+[[ $prc == 0 && "$pout" == "$want" && $rc == 0 && "$out" == $'typescript-reviewer\tweb code: web/src/app/c/page.tsx\nsecurity-reviewer\ta class: web/src/app/c/page.tsx' ]]
+check "route: a project mask's [...] is a class, \\[city\\] is the directory, (group) needs no escape" $? "$pout | c/: $out"
+# A link to nothing is a file that can't be read, not a missing one: no route, not the defaults alone.
+rm -f -- "$f" && ln -s nosuch.tsv "$f"
+proute_in "$pr" "$billing"
+[[ $rc == 1 && "$out" == *"can't read $f"* ]] && no_route; check "route: a dangling project file link → exit 1, no route" $? "$out"
+rm -f -- "$f"
+
 bad=""
 mkdir -p "$TMP/route-nogit"
 for args in "--bogus" "a b" "--paths HEAD" "HEAD --paths"; do
@@ -474,8 +638,22 @@ out=$(cd "$TMP/route-nogit" && "$R" 2>&1)
 rc=$?
 [[ $rc == 2 && "$out" == *"not inside a git repository"* ]] || bad+=$'\n'"outside git: exit $rc: $out"
 [[ -z "$bad" ]]; check "route: usage → exit 2 (an unknown option, two sources, a range git can't read, outside git)" $? "$bad"
+bad=""
+for args in "--plan|x.md|--paths" "--paths|--step|2" "--paths|--plan" "--paths|--plan|x.md|--step|two" "--paths|--plan|a.md|--plan|b.md|--step|1"; do
+	IFS='|' read -r -a a <<<"$args"
+	out=$(cd "$TMP/route-nogit" && "$R" "${a[@]}" 2>&1 </dev/null)
+	rc=$?
+	case "$args" in
+	*two) w="not a step number: two" ;;
+	"--paths|--plan") w="--plan needs a plan file" ;;
+	*a.md*b.md*) w="--plan given twice" ;;
+	*) w="--plan and --step go together" ;;
+	esac
+	[[ $rc == 2 && "$out" == *"ecc-review-route: $w"* && "$out" == *"usage: ecc-review-route"* ]] || bad+=$'\n'"'$args': exit $rc: $out"
+done
+[[ -z "$bad" ]]; check "route: --plan without --step → exit 2 (and the other way round, a bad step, a plan twice)" $? "$bad"
 run "$R" --help
-[[ $rc == 0 && "$out" == "usage: ecc-review-route"* ]]; check "route: --help" $? "$out"
+[[ $rc == 0 && "$out" == "usage: ecc-review-route"* && "$out" == *"--plan <plan.md> --step <n>"* ]]; check "route: --help" $? "$out"
 
 # --- ecc-checkpoint ----------------------------------------------------------------------------
 C="$B/ecc-checkpoint"
@@ -692,6 +870,10 @@ for s in ecc-plan ecc-checkpoint ecc-go-triage ecc-review-route; do
 	[[ -x "$B/$s" ]] && head -n 1 "$B/$s" | grep -qx '#!/usr/bin/env bash' && grep -qx 'set -euo pipefail' "$B/$s"
 	check "$s is an executable bash script with set -euo pipefail" $?
 done
+# grep -q exits at the first match; the writer before it then dies of SIGPIPE, and pipefail turns a match
+# into a failure now and then. A list goes through a loop or a here-string instead.
+piped=$(grep -nE '[^|]\|[[:space:]]*grep[[:space:]]+-[a-zA-Z]*q' "$B"/ecc-*)
+[[ -z "$piped" ]]; check "bin: nothing pipes into grep -q under pipefail" $? "$piped"
 
 echo "--- $pass passed, $fail failed"
 [[ $fail == 0 ]]
