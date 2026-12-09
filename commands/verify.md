@@ -1,12 +1,12 @@
 ---
 description: Run the full quality gate for the change (make check - pinned tools, generate-check, tidy, fmt, vet, golangci-lint, go-arch-lint and its policy probes, contract lint, migration checks, race tests, govulncheck, go fix; web typecheck, lint, tests, build) and report PASS/FAIL with real output.
-argument-hint: "[quick | full | pre-pr]"
+argument-hint: "[quick | full | pre-pr | status]"
 ---
 
 Run the gate with the plugin's script, in mode $ARGUMENTS (if empty: `full`):
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full     # or: quick | pre-pr
+${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full     # or: quick | pre-pr | status
 ```
 
 - It runs the project's own targets for every half of the repository (code committed during the
@@ -15,6 +15,9 @@ ${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full     # or: quick | pre-pr
   recipe of its own; `pre-pr`: `make ci`), and `pnpm check` in `web/`. Then it checks the change for
   files that don't belong (`.env`, dumps, `bin/`, `node_modules/`). A half that exists but ran no
   check is a FAIL, never a PASS.
+- `status` runs no check and writes nothing to the ledger: `VERIFIED` (exit 0) when the last
+  `full` or `pre-pr` pass ran on this tree, otherwise `NOT VERIFIED: <reason>` (exit 1).
+  `/ecc:code-review` and its reviewers read it instead of running the gate.
 - `make check` runs the race tests: give the Bash call a long timeout (600000 ms), or run it in the
   background and wait for it.
 - The script prints the report table, the Go test mode (with PostgreSQL or `-short`) and the last

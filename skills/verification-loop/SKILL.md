@@ -13,7 +13,7 @@ Run it with the plugin's script. It runs the Backend list below (through `make c
 the security scans and the review of the diff stay with you:
 
 ```bash
-${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full    # quick | full (default) | pre-pr; long Bash timeout or background
+${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full    # quick | full (default) | pre-pr | status; long Bash timeout or background
 ```
 
 The script records each run in the ledger (`.git/ecc/`, never committed): mode, result, and the
@@ -32,6 +32,7 @@ the ledger.
 | `quick` | while iterating | build + vet/typecheck + the tests of the packages you touched |
 | `full` (default) | before saying "done" | everything below for every half of the repository |
 | `pre-pr` | before a PR | `make ci` and the web build; then, by hand, the security scans and a review of the diff |
+| `status` | before a review, or to see the state | no check: reads the ledger — `VERIFIED` when the last `full` or `pre-pr` pass ran on this tree, else `NOT VERIFIED: <reason>` |
 
 ## Backend, in order — stop at the first failure and fix it
 

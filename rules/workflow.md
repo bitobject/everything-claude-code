@@ -49,10 +49,19 @@ Loaded every session; keep it short. Plugin commands are namespaced `/ecc:<name>
 - **Tests first** (`/ecc:tdd`); a bug fix starts with a failing test that reproduces it. Existing
   test expectations change only when the requirement changes.
 - **Done** = `/ecc:verify` (`ecc-verify full`) green once per step that changes code: at its end,
-  after every edit of the step, its docs included, and before the merge to main; then
-  `/ecc:code-review` for anything non-trivial. A change of docs only is checked with
+  after every edit of the step, its docs included, and before the merge to main; then **Review**
+  for anything non-trivial. A change of docs only is checked with
   `make docs-check` (and `ecc-plan check` for a plan), with no full run; the report then says so on
   a line that starts «НЕ ПРОВЕРЕНО:». Report real output; never weaken a check to pass it.
+- **Review** (`/ecc:code-review`): `ecc-verify status` reads the ledger; on `NOT VERIFIED` the gate
+  runs once, before any reviewer, and reviewers never run it. `ecc-review-route` names the team
+  from the changed paths and the plan step: exactly that team, never one of your own. A step marked
+  `Review: full — <reason>` and the last step of a plan get the full team. Reviewers review the
+  diff (or the range they were given) and the unchanged code it calls or relies on, as far as the
+  diff reaches it; a reviewer's probe is two hook questions to the user (writing the test and
+  deleting it). A finding's `Guard:` (a lint rule or a test) lands in the same edit as its fix;
+  `Later: step <n>` goes into that step of the plan, `Later: stage <stage>` where the project's
+  `CLAUDE.md` says.
 - **Git**: one concern per change; conventional commit messages (`feat(leads): assign lead`);
   never commit secrets, `.env`, dumps or generated data from production; never `--no-verify`;
   push and open PRs only when asked.

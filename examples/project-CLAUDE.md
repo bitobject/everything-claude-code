@@ -52,6 +52,9 @@ and deviations: `docs/adr/` (an accepted ADR wins over `STACK.md`).
 - New module: `/ecc:new-module <name> <capability>`. API change: the `openapi-contract-first` skill.
 - Ask (AskUserQuestion, options + recommendation) when the spec, docs or code don't decide something.
 - Minor choices made without asking go in an **Assumptions** section at the end of the reply.
+- `Later: stage <stage>` lines from a review go to the **Review notes** section at the end of that
+  stage's card (`<where stage cards live, e.g. docs/product/stages/NN-*.md>`); a stage that already
+  has a plan gets them in its plan.
 
 ## Conventions
 Only what an agent would get wrong without being told. Format: rule — why.

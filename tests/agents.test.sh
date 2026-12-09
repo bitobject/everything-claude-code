@@ -433,5 +433,85 @@ t=$(tr -s '[:space:]' ' ' <"$gr")
 	"$t" == *'The team is the reviewers it names, exactly those'* && "$t" == *'`code-reviewer` for a module boundary or a full review; without `code-reviewer`, `go-reviewer` does the plan check'* ]]
 check "/ecc:go-review: /ecc:code-review as a whole, the team from ecc-review-route, no promise of vet or linter output" $? "$d | $out"
 
+# --- the docs describe the review flow (ecc-review-flow.md step 9, AC17) -------------------------
+# md <mode> <file> <text> : one piece of a Markdown file on one line. Modes: bullet (the top-level
+# bullet that starts with `- **<text>`, up to the next top-level line), para (the paragraph that starts
+# with <text>), section (from the heading `<text>` to the next heading of its level or above), row
+# (the table row that starts with `| <text> |`).
+md() {
+	python3 -I -c '
+import re, sys
+mode, path, key = sys.argv[1:4]
+lines, out = open(path, encoding="utf-8").read().split("\n"), []
+for i, line in enumerate(lines):
+    if mode == "bullet" and line.startswith("- **" + key):
+        out = [line] + [l for l in __import__("itertools").takewhile(lambda l: l.startswith("  "), lines[i + 1:])]
+    elif mode == "para" and line.startswith(key) and (i == 0 or not lines[i - 1].strip()):
+        out = [line] + [l for l in __import__("itertools").takewhile(lambda l: l.strip(), lines[i + 1:])]
+    elif mode == "section" and line == key:
+        level = len(key) - len(key.lstrip("#"))
+        rest = __import__("itertools").takewhile(lambda l: not re.match(r"#{1,%d} " % level, l), lines[i + 1:])
+        out = [line] + list(rest)
+    elif mode == "row" and line.startswith("| " + key + " |"):
+        out = [line]
+    if out:
+        break
+print(" ".join(" ".join(out).split()))' "$@"
+}
+wf="$ROOT/rules/workflow.md" rd="$ROOT/README.md"
+w=$(md bullet "$wf" 'Review**')
+[[ "$w" == *'`ecc-verify status` reads the ledger; on `NOT VERIFIED` the gate runs once, before any reviewer, and reviewers never run it.'* &&
+	"$w" == *'`ecc-review-route` names the team from the changed paths and the plan step: exactly that team, never one of your own.'* &&
+	"$w" == *'A step marked `Review: full — <reason>` and the last step of a plan get the full team.'* ]]
+check "workflow rule names ecc-verify status, ecc-review-route and the full-review mark" $? "$w"
+d=$(md bullet "$wf" 'Done**')
+[[ "$d" == *'then **Review** for anything non-trivial.'* && $(grep -c 'ecc:code-review' "$wf") == 1 && "$w" == '- **Review** (`/ecc:code-review`):'* ]]
+check "workflow rule: Done hands over to the Review item, which alone names /ecc:code-review (the old order is replaced)" $? "$d"
+[[ "$w" == *'A finding'"'"'s `Guard:` (a lint rule or a test) lands in the same edit as its fix; `Later: step <n>` goes into that step of the plan, `Later: stage <stage>` where the project'"'"'s `CLAUDE.md` says.'* ]]
+check "workflow rule: a finding's Guard lands in the fix's edit; Later lines go to the plan step or where CLAUDE.md says" $? "$w"
+# The Scope wording is the block's (each reviewer has it), in the rule and, translated, in the README.
+SCOPE='and the unchanged code it calls or relies on, as far as the diff reaches it'
+out=$(for f in "$ROOT"/agents/*-reviewer.md "$ROOT/agents/seo-specialist.md"; do
+	[[ "$(rp item "$f" Scope)" == *"$SCOPE"* ]] || echo "$(basename "$f")"
+done)
+[[ -z "$out" && "$w" == *"Reviewers review the diff (or the range they were given) $SCOPE;"* &&
+	"$(tr -s '[:space:]' ' ' <"$rd")" == *'смотрят дифф (или данный им диапазон) и неизменённый код, который он вызывает или на который опирается, — насколько до него доходит дифф.'* ]]
+check "workflow rule and README take the Scope wording from the Review protocol block" $? "$out | $w"
+[[ "$w" == *'a reviewer'"'"'s probe is two hook questions to the user (writing the test and deleting it).'* &&
+	"$(tr -s '[:space:]' ' ' <"$rd")" == *'Проба ревьюера — это два вопроса хука вам: запись теста и его удаление.'* ]]
+check "workflow rule and README: a reviewer's probe is two hook questions to the user (writing and deleting the test)" $? "$w"
+r=$(md row "$rd" 'Скрипты (`bin/`)') a=$(md row "$rd" 'Агенты')
+[[ "$r" == *'`ecc-review-route` (состав ревью по изменённым путям и шагу плана)'* && "$a" == *'`code-reviewer`'* && "$a" != *маршрутизатор* ]]
+check "README lists ecc-review-route; code-reviewer is no longer the router" $? "$r | $a"
+[[ "$r" == *'`ecc-plan` (структура плана, утверждение, отметка шага, вид ревью шага)'* ]]
+check "README table: ecc-plan gives the step's review kind" $? "$r"
+p=$(md para "$rd" 'Журнал хранится')
+[[ "$p" == *'`ecc-verify status` ничего не запускает и журнал не пишет: `VERIFIED`, если последний проход `full` или `pre-pr` был на этом дереве, иначе `NOT VERIFIED: <причина>`.'* ]]
+check "README ledger paragraph: the status mode reads the ledger and runs nothing" $? "$p"
+rv=$(md section "$rd" '## Ревью')
+[[ "$rv" == *'`Review: full — <причина>`'* && "$rv" == *'`ecc-plan review`'* && "$rv" == *'строкой `Guard:`'* &&
+	"$rv" == *'`Later: step <n>`'* && "$rv" == *'`Later: stage <этап>`'* && "$rv" == *'`Noticed:`'* ]]
+check "README review section: the full-review mark, ecc-plan review, Guard, Later and Noticed lines" $? "$rv"
+[[ "$rv" == *'`[`…`]` — класс символов: каталог `[city]` пишут `\[city\]`'* &&
+	"$rv" == *'Пробелы в маске значимы: внутри маски пробел совпадает с пробелом в пути, а пробел на краю маски — ошибка (выход 1).'* &&
+	"$rv" == *'С `--paths` внутри репозитория git скрипт тоже читает файл проекта; вне репозитория действуют только его правила.'* ]]
+check "README: the paths file's mask syntax ([…] a class, spaces significant, --paths reads it inside git)" $? "$rv"
+g=$(md row "$rd" '`guard-edit.sh`') dv=$(md section "$rd" '## Разработка плагина')
+[[ "$rv" == *'поэтому это конфигурация проверки: его правку хук спрашивает у вас'* && "$g" == *'`.claude/review-routes.tsv`'* &&
+	"$dv" == *'`ecc-review-route`'* && "$dv" == *'`ecc-plan review`'* && "$dv" == *'`ecc-verify status`'* &&
+	"$dv" == *'`.claude/review-routes.tsv` как конфигурация проверки'* ]]
+check "README: the paths file is check config the hook asks about; the development section names what the tests cover" $? "$g | $dv"
+m=$(md row "$ROOT/skills/verification-loop/SKILL.md" '`status`') h=$(grep -m1 '^argument-hint:' "$ROOT/commands/verify.md")
+[[ "$m" == *'reads the ledger'* && "$m" == *'`NOT VERIFIED: <reason>`'* && "$h" == *'| status]'* ]] &&
+	grep -qF -- '- `status` runs no check and writes nothing to the ledger:' "$ROOT/commands/verify.md"
+check "verification-loop has a status mode row; /ecc:verify takes status" $? "$m | $h"
+c=$(md section "$ROOT/examples/docs/adr/0000-record-architecture-decisions.md" '### Confirmation')
+[[ "$c" == *'The full review team (`code-reviewer` in it) reports a hard-to-reverse change that has no ADR: it reviews a step marked `Review: full — <reason>` and the last step of a plan, so a step with such a change gets that mark.'* ]]
+check "ADR example: only the full review team promises the ADR check" $? "$c"
+c=$(md section "$ROOT/examples/project-CLAUDE.md" '## Workflow')
+[[ "$c" == *'`Later: stage <stage>` lines from a review go to the **Review notes** section at the end of that stage'"'"'s card'* &&
+	"$c" == *'a stage that already has a plan gets them in its plan.'* ]]
+check "project CLAUDE.md example names the place for Later: stage lines" $? "$c"
+
 echo "--- $pass passed, $fail failed"
 [[ $fail == 0 ]]
