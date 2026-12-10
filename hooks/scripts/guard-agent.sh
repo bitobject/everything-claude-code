@@ -62,6 +62,12 @@ FALLBACK_MODEL=opus FALLBACK_EFFORT=max
 #       until the reset in that error: "resets Nov 22, 4am (Asia/Yerevan)" (the record's year, the
 #       next one when that is over a day before the record) or "resets 4am (Asia/Yerevan)" (the
 #       first such time after the record).
+#   (C) the same failure recorded as type attachment (Claude Code 2.1.340): attachment.type
+#       queued_command, attachment.commandMode task-notification, attachment.origin.kind
+#       task-notification and origin.producer session-task; attachment.prompt (a string) passes the
+#       checks of (B) and gives the reset. When origin.failure is there, it must agree: an object
+#       whose "message (details)" has rate_limit or HTTP 429 and ends with "model sent to the API:
+#       claude-fable…)". Copies of the text (queue-operation, api-request-blob, rendered) don't count.
 # Without a readable reset a record is valid for 1 hour after its timestamp, and never longer than 7
 # days; without a timestamp, or with one more than 5 minutes ahead of now, it is no evidence. Lines
 # are prefiltered by plain substring tests, so only candidates are parsed.
@@ -119,6 +125,22 @@ def reset_in(text, at):
         return d.timestamp()
     except Exception:
         return None
+def limit_error(text):  # an API error text that says the heavy model hit its rate limit
+    return ("rate_limit" in text or "HTTP 429" in text) and HEAVY_MODEL.search(text) is not None
+def agent_limit_error(text):  # the limit error of a failed background agent in its notification, or None
+    m = STATUS.search(text)
+    sm = SUMMARY.match(text, m.end()) if m else None
+    if not m or m.group(1) != "failed" or not sm:
+        return None
+    close = text.rfind("</summary>")
+    single = text.count("<summary>") == 1 and text.count("</summary>") == 1
+    if close < 0 or not (TAIL_RICH if single else TAIL).fullmatch(text, close + len("</summary>")):
+        return None
+    start = text.rfind("API error: ", sm.end(), close)
+    if start < 0:
+        return None
+    text = text[start + len("API error: "):close]
+    return text if limit_error(text) else None
 def until(rec):  # when the limit of the heavy model this record proves ends, or None
     at = stamp(rec)
     if at is None or at.timestamp() > now + 300:
@@ -139,20 +161,25 @@ def until(rec):  # when the limit of the heavy model this record proves ends, or
         origin, text = rec.get("origin"), (rec.get("message") or {}).get("content")
         if not isinstance(origin, dict) or origin.get("kind") != "task-notification" or not isinstance(text, str):
             return None
-        m = STATUS.search(text)
-        sm = SUMMARY.match(text, m.end()) if m else None
-        if not m or m.group(1) != "failed" or not sm:
+        text = agent_limit_error(text)
+        if text is None:
             return None
-        close = text.rfind("</summary>")
-        single = text.count("<summary>") == 1 and text.count("</summary>") == 1
-        if close < 0 or not (TAIL_RICH if single else TAIL).fullmatch(text, close + len("</summary>")):
+    elif rec.get("type") == "attachment":
+        att = rec.get("attachment")
+        if not isinstance(att, dict) or att.get("type") != "queued_command" or att.get("commandMode") != "task-notification":
             return None
-        start = text.rfind("API error: ", sm.end(), close)
-        if start < 0:
+        origin, text = att.get("origin"), att.get("prompt")
+        if not isinstance(origin, dict) or origin.get("kind") != "task-notification" or origin.get("producer") != "session-task" or not isinstance(text, str):
             return None
-        text = text[start + len("API error: "):close]
-        if ("rate_limit" not in text and "HTTP 429" not in text) or not HEAVY_MODEL.search(text):
+        text = agent_limit_error(text)
+        if text is None:
             return None
+        if "failure" in origin:
+            f = origin["failure"]
+            if not isinstance(f, dict) or not isinstance(f.get("message"), str) or not isinstance(f.get("details"), str):
+                return None
+            if not limit_error("%s (%s)" % (f["message"], f["details"])):
+                return None
     else:
         return None
     if end is None:

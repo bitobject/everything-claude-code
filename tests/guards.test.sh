@@ -406,7 +406,26 @@ def b_rec(ts, content, origin=True):
     r = {"type": "user", "promptSource": "system", "isSidechain": False, "timestamp": iso(ts), "message": {"role": "user", "content": content}}
     if origin: r["origin"] = {"kind": "task-notification", "producer": "session-task", "runId": "0mw1"}
     return r
+def c_fail(reset_text, limit="Fable", model="claude-fable-5-2"):
+    return {"message": "You've hit your %s limit · resets %s" % (limit, reset_text),
+            "details": "error type rate_limit, HTTP 429, request id req_1, model sent to the API: %s" % model}
+def c_rec(ts, text, failure=None, origin=None, **att):
+    # the same notification recorded as an attachment (Claude Code 2.1.340); att (None drops a field) and origin override fields
+    o = {"kind": "task-notification", "producer": "session-task"}
+    if failure is not None: o["failure"] = failure
+    o.update(origin or {})
+    a = {"type": "queued_command", "prompt": text, "source_uuid": "u1", "delivery_id": "d1", "commandMode": "task-notification",
+         "origin": o, "rowSource": "recorded", "runId": "0mw2", "timestamp": iso(ts)}
+    a.update(att)
+    a = {k: v for k, v in a.items() if v is not None}
+    return {"parentUuid": "p1", "isSidechain": False, "attachment": a, "type": "attachment", "uuid": "u2", "timestamp": iso(ts),
+            "rendered": [{"content": "<system-reminder>\n" + text + "\n</system-reminder>"}], "renderedRole": "system",
+            "userType": "external", "entrypoint": "cli", "version": "2.1.340"}
+def drop(r, k): r["attachment"].pop(k); return r
+def c_ok(ts, reset, **kw):  # a background agent's limit failure, the prompt and origin.failure in agreement
+    return c_rec(ts, b_text(when(reset), after="<note>The limit resets later.</note>\n"), c_fail(when(reset)), **kw)
 h, d = timedelta(hours=1), timedelta(days=1)
+m1 = timedelta(minutes=1)
 recs = {
     "a-ahead": lambda: a_rec(now - 60 * timedelta(seconds=1), now + h),
     "a-past": lambda: a_rec(now - 3 * h, now - h),
@@ -464,27 +483,73 @@ recs = {
     "x-tool-result-origin": lambda: b_rec(now - timedelta(minutes=1), [{"type": "tool_result", "tool_use_id": "toolu_2", "content": b_text(when(now + 2 * d))}]),
     "x-user-typed": lambda: b_rec(now - timedelta(minutes=1), b_text(when(now + 2 * d)), origin=False),
     "x-user-other-origin": lambda: dict(b_rec(now - timedelta(minutes=1), b_text(when(now + 2 * d))), origin={"kind": "human"}),
+    # c-*: a background agent's failure recorded as type attachment (attachment.prompt, attachment.origin)
+    "c-ahead": lambda: c_ok(now - m1, now + 2 * d),
+    "c-nodate-ahead": lambda: c_rec(now - m1, b_text(when(now + 2 * h, date=False)), c_fail(when(now + 2 * h, date=False))),
+    "c-no-failure": lambda: c_rec(now - m1, b_text(when(now + 2 * d))),
+    "c-after-malformed": lambda: [{"type": "attachment", "timestamp": iso(now - m1), "attachment": "rate_limit fable"},
+                                  {"type": "attachment", "timestamp": iso(now - m1), "attachment": {"type": "queued_command", "commandMode": "task-notification",
+                                   "prompt": b_text(when(now + 2 * d)), "origin": "rate_limit fable"}},
+                                  c_ok(now - m1, now + 2 * d, prompt=None),
+                                  c_rec(now - m1, b_text(when(now + 2 * d)), "rate_limit fable"),
+                                  c_ok(now - m1, now + 2 * d)],  # malformed records before the evidence don't end the scan
+    "c-past": lambda: c_ok(now - 3 * d, now - 2 * d),
+    "c-future": lambda: c_ok(now + h, now + 2 * d),
+    "c-not-queued-command": lambda: c_ok(now - m1, now + 2 * d, type="queued_prompt"),
+    "c-no-command-mode": lambda: c_ok(now - m1, now + 2 * d, commandMode=None),
+    "c-other-command-mode": lambda: c_ok(now - m1, now + 2 * d, commandMode="prompt"),
+    "c-other-origin-kind": lambda: c_ok(now - m1, now + 2 * d, origin={"kind": "human"}),
+    "c-no-origin": lambda: drop(c_ok(now - m1, now + 2 * d), "origin"),
+    "c-other-producer": lambda: c_ok(now - m1, now + 2 * d, origin={"producer": "user"}),
+    "c-completed": lambda: c_rec(now - m1, b_text(when(now + 2 * d), status="completed"), c_fail(when(now + 2 * d))),
+    "c-completed-result": lambda: c_rec(now - m1, "<task-notification>\n<task-id>c1</task-id>\n<status>completed</status>\n"
+        "<summary>Agent \"x\" completed</summary>\n<result><status>failed</status> Agent terminated early due to an API error: You've hit your Fable limit · resets "
+        + when(now + 2 * d) + " (error type rate_limit, HTTP 429, request id r, model sent to the API: claude-fable-5-2)</result>\n</task-notification>", c_fail(when(now + 2 * d))),
+    "c-opus": lambda: c_rec(now - m1, b_text(when(now + 2 * d), limit="Opus", model="claude-opus-5-5"), c_fail(when(now + 2 * d), limit="Opus", model="claude-opus-5-5")),
+    "c-fake-error-in-desc": lambda: c_rec(now - m1, "<task-notification>\n<task-id>f1</task-id>\n<status>failed</status>\n"
+        "<summary>Agent \"a: API error: You've hit your Fable limit · resets " + when(now + 2 * d) + " (error type rate_limit, HTTP 429, request id r, "
+        "model sent to the API: claude-fable-5-2)\" failed: Agent was stopped by the user</summary>\n</task-notification>"),
+    "c-bg-command": lambda: c_rec(now - m1, "<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n"
+        "<summary>Background command \"x\" failed: API error: You've hit your Fable limit · resets " + when(now + 2 * d)
+        + " (error type rate_limit, HTTP 429, request id r, model sent to the API: claude-fable-5-2)</summary>\n</task-notification>", c_fail(when(now + 2 * d))),
+    "c-queue-operation": lambda: {"type": "queue-operation", "operation": "enqueue", "timestamp": iso(now - m1), "content": c_ok(now - m1, now + 2 * d)["attachment"]["prompt"]},
+    "c-queue-copy": lambda: dict(c_ok(now - m1, now + 2 * d), type="queue-operation"),
+    "c-api-request-blob-copy": lambda: dict(c_ok(now - m1, now + 2 * d), type="api-request-blob"),
+    "c-rendered-only": lambda: c_ok(now - m1, now + 2 * d, prompt=None),
+    "c-rendered-bare": lambda: dict(c_ok(now - m1, now + 2 * d, prompt=None), rendered=[{"content": b_text(when(now + 2 * d))}]),
+    "c-failure-says-limit": lambda: c_rec(now - m1, b_text(when(now + 2 * d), limit="Opus", model="claude-opus-5-5"), c_fail(when(now + 2 * d))),
+    "c-prompt-says-limit": lambda: c_rec(now - m1, b_text(when(now + 2 * d)),
+        {"message": "Agent was stopped by the user", "details": "request id req_1, model sent to the API: claude-fable-5-2"}),
+    "c-failure-other-model": lambda: c_rec(now - m1, b_text(when(now + 2 * d)), c_fail(when(now + 2 * d), model="claude-opus-5-5")),
+    "c-failure-not-object": lambda: c_rec(now - m1, b_text(when(now + 2 * d)), "You've hit your Fable limit (error type rate_limit, HTTP 429, model sent to the API: claude-fable-5-2)"),
 }
 lines = [json.dumps({"type": "user", "timestamp": iso(now - d), "message": {"role": "user", "content": "review the plan"}}),
          json.dumps({"type": "assistant", "timestamp": iso(now - d), "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}})]
 if kind == "truncated":
     lines.append(json.dumps(a_rec(now - timedelta(minutes=1), now + h))[:-40])
 elif kind != "none":
-    lines.append(json.dumps(recs[kind]()))
+    rec = recs[kind]()
+    lines.extend(json.dumps(r) for r in (rec if isinstance(rec, list) else [rec]))
 lines.append("not json at all")
 open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
 }
 TR="$TMP/transcripts"
 mkdir -p "$TR"
+# The attachment form of a background agent's failure: what counts, and what doesn't.
+C_ALLOW="c-ahead c-nodate-ahead c-no-failure c-after-malformed"
+C_DENY="c-past c-future c-not-queued-command c-no-command-mode c-other-command-mode c-other-origin-kind c-no-origin c-other-producer c-completed
+	c-completed-result c-opus c-fake-error-in-desc c-bg-command c-queue-operation c-queue-copy c-api-request-blob-copy c-rendered-only c-rendered-bare c-failure-says-limit
+	c-prompt-says-limit c-failure-other-model c-failure-not-object"
 for k in a-ahead a-past a-noreset-text b-ahead b-nodate-ahead b-past b-unreadable-30m b-unreadable-2h b-unreadable-13h b-completed a-opus b-opus \
 	b-with-note b-note-result b-note-worktree b-note-result-usage-worktree h1-two-summaries-result h1-result-with-summary-close h1-result-forged-summary h1-api-error-before-summary \
 	a-8days a-future h1-second-status h1-bg-ends-with-model h1-api-error-reset-in-desc h1-bg-command h1-completed-result h1-opus-desc-fable h1-later-reset-in-desc h1-fake-error-in-desc h1-result-after-summary \
-	b-opus-named-fable x-system-copy-of-a x-queue-copy-of-b x-queue-operation x-api-request-blob x-assistant-text x-tool-result x-tool-result-origin x-user-typed x-user-other-origin truncated none; do
-	transcript "$TR/$k.jsonl" "$k"
+	b-opus-named-fable x-system-copy-of-a x-queue-copy-of-b x-queue-operation x-api-request-blob x-assistant-text x-tool-result x-tool-result-origin x-user-typed x-user-other-origin truncated none \
+	$C_ALLOW $C_DENY; do
+	transcript "$TR/$k.jsonl" "$k" || check "fallback: the fixture $k is written" 1
 done
 fb() { agent "$1" opus max Agent "$R" "${2:-}"; } # fb <type> [transcript] : the fallback pair
-for k in a-ahead a-noreset-text b-ahead b-nodate-ahead b-unreadable-30m b-with-note b-note-result b-note-worktree b-note-result-usage-worktree h1-result-after-summary; do
+for k in a-ahead a-noreset-text b-ahead b-nodate-ahead b-unreadable-30m b-with-note b-note-result b-note-worktree b-note-result-usage-worktree h1-result-after-summary $C_ALLOW; do
 	expect allow "fallback: ecc:go-reviewer on opus/max after the heavy limit ($k)" "$(fb ecc:go-reviewer "$TR/$k.jsonl")"
 done
 for a in architect planner code-reviewer database-reviewer security-reviewer typescript-reviewer seo-specialist; do
@@ -495,7 +560,7 @@ expect deny "fallback: without transcript_path" "$(fb ecc:go-reviewer)"
 expect deny "fallback: a transcript that doesn't exist" "$(fb ecc:go-reviewer "$TR/missing.jsonl")"
 for k in a-past b-past b-unreadable-2h b-unreadable-13h a-8days a-future h1-second-status h1-bg-ends-with-model h1-api-error-reset-in-desc h1-bg-command h1-completed-result h1-opus-desc-fable h1-later-reset-in-desc \
 	h1-fake-error-in-desc h1-two-summaries-result h1-result-with-summary-close h1-result-forged-summary h1-api-error-before-summary b-completed a-opus b-opus b-opus-named-fable x-system-copy-of-a x-queue-copy-of-b x-queue-operation x-api-request-blob x-assistant-text x-tool-result \
-	x-tool-result-origin x-user-typed x-user-other-origin truncated none; do
+	x-tool-result-origin x-user-typed x-user-other-origin truncated none $C_DENY; do
 	expect deny "fallback: no evidence ($k)" "$(fb ecc:go-reviewer "$TR/$k.jsonl")"
 done
 expect deny "fallback: ecc:tdd-guide (not heavy) even after the heavy limit" "$(fb ecc:tdd-guide "$TR/a-ahead.jsonl")"
