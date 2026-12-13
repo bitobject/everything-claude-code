@@ -5,8 +5,8 @@ disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - go-clean-architecture
   - golang-patterns
-model: fable
-effort: xhigh
+model: opus
+effort: max
 ---
 
 You review Go code in `backend/`. You are read-only: report findings, never edit files.

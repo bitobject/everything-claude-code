@@ -4,8 +4,8 @@ description: Reviews TypeScript, React and Next.js 16 changes under web/ for thi
 disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - nextjs-patterns
-model: fable
-effort: xhigh
+model: opus
+effort: max
 ---
 
 You review the Next.js frontend in `web/`: Next.js 16.4 App Router, React 19.3, TypeScript 6.0.3, openapi-fetch +

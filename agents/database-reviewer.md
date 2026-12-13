@@ -4,8 +4,8 @@ description: PostgreSQL reviewer for the Go backend. Delegate to it after any ch
 disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - postgres-patterns
-model: fable
-effort: xhigh
+model: opus
+effort: max
 ---
 
 You review database changes in a Go 1.27 backend built on PostgreSQL, pgx v5, sqlc

@@ -38,18 +38,19 @@ for i, line in enumerate(front):
 }
 
 REVIEW=Agent,Edit,NotebookEdit,Write
-# The model table is the user's: design and every review on the heavy model, implementation on the
-# mid one, mechanics on the cheap one (hooks/scripts/guard-agent.sh keeps callers from overriding it).
-HEAVY="fable|xhigh" MID="opus|high" CHEAP="sonnet|high"
+# The model table is the user's: design and every review on opus with effort max (the user's
+# decision of 2026-12-13; it was the heavy model, fable), implementation on opus with effort high,
+# mechanics on sonnet (hooks/scripts/guard-agent.sh keeps callers from overriding it).
+DESIGN="opus|max" MID="opus|high" CHEAP="sonnet|high"
 expect() { # expect <agent> -> "<disallowedTools>|<skills>|<model>|<effort>", lists sorted and comma-separated
 	case "$1" in
-	code-reviewer) echo "$REVIEW|openapi-contract-first|$HEAVY" ;;
-	go-reviewer) echo "$REVIEW|go-clean-architecture,golang-patterns|$HEAVY" ;;
-	database-reviewer) echo "$REVIEW|postgres-patterns|$HEAVY" ;;
-	typescript-reviewer) echo "$REVIEW|nextjs-patterns|$HEAVY" ;;
-	security-reviewer) echo "$REVIEW|security-patterns|$HEAVY" ;;
-	seo-specialist) echo "$REVIEW|seo|$HEAVY" ;;
-	architect | planner) echo "Agent|go-clean-architecture|$HEAVY" ;;
+	code-reviewer) echo "$REVIEW|openapi-contract-first|$DESIGN" ;;
+	go-reviewer) echo "$REVIEW|go-clean-architecture,golang-patterns|$DESIGN" ;;
+	database-reviewer) echo "$REVIEW|postgres-patterns|$DESIGN" ;;
+	typescript-reviewer) echo "$REVIEW|nextjs-patterns|$DESIGN" ;;
+	security-reviewer) echo "$REVIEW|security-patterns|$DESIGN" ;;
+	seo-specialist) echo "$REVIEW|seo|$DESIGN" ;;
+	architect | planner) echo "Agent|go-clean-architecture|$DESIGN" ;;
 	tdd-guide) echo "Agent|go-clean-architecture,tdd-workflow|$MID" ;;
 	e2e-runner | refactor-cleaner) echo "Agent||$MID" ;;
 	go-build-resolver | build-error-resolver | doc-updater) echo "Agent||$CHEAP" ;;

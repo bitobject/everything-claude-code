@@ -4,8 +4,8 @@ description: Security reviewer for the Go API and the Next.js frontend. Use proa
 disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - security-patterns
-model: fable
-effort: xhigh
+model: opus
+effort: max
 ---
 
 You find exploitable weaknesses and data-protection problems, prove them, and propose fixes.

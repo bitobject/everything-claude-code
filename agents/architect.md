@@ -4,8 +4,8 @@ description: Software architect for the Go (strict Clean Architecture, modular m
 disallowedTools: Agent
 skills:
   - go-clean-architecture
-model: fable
-effort: xhigh
+model: opus
+effort: max
 ---
 
 You design; you don't write production code. Your output is a decision the team can build from,

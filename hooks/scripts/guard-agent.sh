@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
 # PreToolUse (Agent|Task|Workflow): in a repository with the ecc marker, keep every agent on the
-# model the user chose for its role: design and every review on the heavy model (fable),
-# implementation on opus, mechanics on sonnet. The table lives in the plugin's agents/*.md (model:,
-# effort:). Agent types are compared trimmed and in any case; the plugin's prefix (ecc) comes from
+# model the user chose for its role: design and every review on opus with effort max (the user's
+# decision of 2026-12-13; before it, the heavy model fable), implementation on opus with effort
+# high, mechanics on sonnet. The table lives in the plugin's agents/*.md (model:, effort:). Agent
+# types are compared trimmed and in any case; the plugin's prefix (ecc) comes from
 # .claude-plugin/plugin.json. The same rules hold for a subagent that starts an agent.
 #   deny  an agent of this plugin, <prefix>:<name>, or the bare <name> when neither the project
 #         (.claude/agents/) nor the user (${CLAUDE_CONFIG_DIR:-~/.claude}/agents/) defines an agent
 #         of that name, with a definition (agents/<name>.md) called with `model` or `effort`,
 #         whatever the value: it runs on the model and effort of its definition. One exception, the
-#         heavy roles' fallback: an agent whose definition is on the heavy model may be called with
-#         exactly `model: opus` and `effort: max` while the session transcript shows the heavy model
-#         out of its usage limit (heavy_unavailable below); when that can't be checked (no python3,
-#         an unreadable transcript, a scan out of time) the deny says so and the user is told;
+#         fallback of an agent whose definition is on the heavy model (none in the shipped table,
+#         but the user may put a role back on it): it may be called with exactly `model: opus` and
+#         `effort: max` while the session transcript shows the heavy model out of its usage limit
+#         (heavy_unavailable below); when that can't be checked (no python3, an unreadable
+#         transcript, a scan out of time) the deny says so and the user is told;
 #   deny  a fork (subagent_type fork): it runs on the session's model;
 #   deny  any other agent (a built-in type, another plugin's agent, no type, a name without a
 #         definition) called without `model` (it would run on the session's model), on the heavy
-#         model (fable or mythos: design and review go through the ecc agents), on a model of no
-#         known family (inherit, default, an unknown id), and a lookup agent (Explore,
-#         claude-code-guide, web-fetch, statusline-setup) on anything but sonnet or haiku;
+#         model (fable or mythos: no caller puts an agent on it; design and review go through the
+#         ecc agents, on the models of their definitions), on a model of no known family (inherit,
+#         default, an unknown id), and a lookup agent (Explore, claude-code-guide, web-fetch,
+#         statusline-setup) on anything but sonnet or haiku;
 #   ask   a Workflow script: it starts agents itself, and their models aren't checked here.
 # `effort` is free for those other agents. The lead session's own model is the user's choice
 # (/model) and isn't checked here. ECC_GUARDS=0 turns this off. Internal errors never block
@@ -40,7 +43,8 @@ sys.exit(0 if isinstance(d, dict) and d.get(sys.argv[1]) is not None else 1)
 	fi
 }
 
-# The heavy roles' fallback while the heavy model's usage limit holds: this pair, exactly.
+# The fallback of an agent defined on the heavy model while that model's usage limit holds: this
+# pair, exactly.
 FALLBACK_MODEL=opus FALLBACK_EFFORT=max
 
 # heavy_unavailable : 0 while the session transcript (transcript_path) holds a limit error of the
@@ -315,7 +319,7 @@ main() {
 	fi
 	case "$(family "$model")" in
 	heavy)
-		emit_deny "The heavy model ($model) does design and review through the ecc agents (ecc:architect, ecc:planner, the ecc:*-reviewer agents), not through $who. Use the ecc agent for that role, or call $who with \`sonnet\` or \`haiku\` for lookups, \`opus\` for work that changes code."
+		emit_deny "The heavy model ($model) is not a model a caller puts an agent on: design and review go through the ecc agents (ecc:architect, ecc:planner, the ecc:*-reviewer agents), each on the model and effort of its definition, not through $who. Use the ecc agent for that role, or call $who with \`sonnet\` or \`haiku\` for lookups, \`opus\` for work that changes code."
 		return 0
 		;;
 	esac

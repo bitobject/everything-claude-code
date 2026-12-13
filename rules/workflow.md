@@ -6,21 +6,20 @@ Loaded every session; keep it short. Plugin commands are namespaced `/ecc:<name>
   `docs/plans/<slug>.md`) and wait for the user's "go". Design questions (boundaries, data model, new
   dependency): `architect` agent; hard-to-reverse decisions get an ADR in `docs/adr/`.
 - **Models.** The lead designs, plans, briefs and accepts; agents run on the model and effort of
-  their definitions (plugin `agents/*.md`): design and every review on `fable`, implementation
-  (`tdd-guide`, `e2e-runner`, `refactor-cleaner`) on `opus`, mechanics (`*-build-resolver`,
-  `doc-updater`) on `sonnet`. Never pass `model` or `effort` to a plugin agent (`ecc:<name>` or its
-  bare name); a built-in agent gets an explicit `model` outside the heavy family (`fable`,
-  `mythos`; `sonnet`/`haiku` for lookups); no forks. The lead changes at most 20 lines of code and
-  tests per commit itself, with Edit or Write (its writes of code through the shell are refused);
-  the budget is per commit and renews with the next commit once the charged files are committed;
-  amending or resetting doesn't renew it — a bigger fix goes to the implementing agent with the
-  exact list of findings. When the heavy model hits its usage limit (the error is in this session:
-  the session's own limit error, or the failure notification of an agent run in the background),
-  the heavy roles run on the latest `opus` with effort `max` until the limit resets: call the agent
-  with exactly `model: opus` and `effort: max` — the guard allows this override only then. Hooks
-  enforce this and guard the settings switches, the marker and the installed plugin: after
-  installation only the user changes the plugin; the lead prepares a change in a copy. Only the user
-  changes the table or lifts a limit.
+  their definitions (plugin `agents/*.md`): design and every review on `opus` with effort `max`,
+  implementation (`tdd-guide`, `e2e-runner`, `refactor-cleaner`) on `opus` with effort `high`,
+  mechanics (`*-build-resolver`, `doc-updater`) on `sonnet`. Never pass `model` or `effort` to a
+  plugin agent (`ecc:<name>` or its bare name); a built-in agent gets an explicit `model` outside
+  the heavy family (`fable`, `mythos`; `sonnet`/`haiku` for lookups); no forks. The lead changes at
+  most 20 lines of code and tests per commit itself, with Edit or Write (its writes of code through
+  the shell are refused); the budget is per commit and renews with the next commit once the charged
+  files are committed; amending or resetting doesn't renew it — a bigger fix goes to the
+  implementing agent with the exact list of findings. Only an agent whose definition is on the heavy
+  model (none in the shipped table) may be called with exactly `model: opus` and `effort: max`, and
+  only after that model's limit error in this session, until it resets. Hooks enforce this and guard
+  the settings switches, the marker and the installed plugin: after installation only the user
+  changes the plugin; the lead prepares a change in a copy. Only the user changes the table or lifts
+  a limit.
 - **What the guards don't cover**: they catch drift through ordinary tool calls and shell commands
   and are not a sandbox; the plugin README («Чего эти проверки не дают») lists what they miss.
 - **Hooks are protection.** A refusal names a cause: fix the cause; never route around a hook through

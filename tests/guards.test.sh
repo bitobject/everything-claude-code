@@ -257,7 +257,7 @@ if e:
 d = {"tool_name": tool, "tool_input": i, "cwd": cwd}
 if tr:
     d["transcript_path"] = tr
-print(json.dumps(d))' "$1" "${2:-}" "${3:-}" "${4:-Agent}" "${5:-$R}" "${6:-}" | "$H/guard-agent.sh"
+print(json.dumps(d))' "$1" "${2:-}" "${3:-}" "${4:-Agent}" "${5:-$R}" "${6:-}" | "${AGENT_GUARD:-$H/guard-agent.sh}"
 }
 reason() { # reason <hook output> : the reason of its decision
 	python3 -I -c 'import json, sys
@@ -273,20 +273,22 @@ for a in architect planner code-reviewer go-reviewer database-reviewer security-
 done
 expect deny "agent: ecc:go-reviewer with effort only" "$(agent ecc:go-reviewer '' low)"
 expect deny "agent: ecc:tdd-guide with effort only" "$(agent ecc:tdd-guide '' max)"
-expect deny "agent: ecc:go-reviewer with the model and effort of its definition" "$(agent ecc:go-reviewer fable xhigh)"
+expect deny "agent: ecc:go-reviewer with the model and effort of its definition" "$(agent ecc:go-reviewer opus max)"
+expect deny "agent: ecc:go-reviewer with fable/xhigh (its pair before 2026-12-13)" "$(agent ecc:go-reviewer fable xhigh)"
 expect deny "agent: ecc:planner with a full model id" "$(agent ecc:planner claude-opus-5-5)"
 out=$(agent ecc:go-reviewer opus)
 r=$(reason "$out")
-[[ "$r" == *ecc:go-reviewer* && "$r" == *fable* && "$r" == *xhigh* && "$r" == *without* ]]
-check "agent: the reason names ecc:go-reviewer, its fable/xhigh and says to call it without them" $? "$r"
+[[ "$r" == *ecc:go-reviewer* && "$r" == *"model opus, effort max"* && "$r" == *without* ]]
+check "agent: the reason names ecc:go-reviewer, its opus/max and says to call it without them" $? "$r"
+[[ "$r" != *"limit error"* ]]; check "agent: ecc:go-reviewer is not on the heavy model, so the reason offers no fallback" $? "$r"
 r=$(reason "$(agent ecc:tdd-guide '' low)")
 [[ "$r" == *ecc:tdd-guide* && "$r" == *opus* && "$r" == *high* && "$r" == *user* ]]
 check "agent: the reason names ecc:tdd-guide, its opus/high and that only the user changes the table" $? "$r"
 r=$(reason "$(agent ecc:doc-updater haiku)")
 [[ "$r" == *sonnet* && "$r" == *high* ]]; check "agent: the reason names ecc:doc-updater's sonnet/high" $? "$r"
 r=$(reason "$(agent code-reviewer sonnet)")
-[[ -n "$r" && "$r" == *code-reviewer* && "$r" == *fable* && "$r" == *xhigh* ]]
-check "agent: the bare name code-reviewer with a model → deny, naming its fable/xhigh" $? "$r"
+[[ -n "$r" && "$r" == *code-reviewer* && "$r" == *"model opus, effort max"* ]]
+check "agent: the bare name code-reviewer with a model → deny, naming its opus/max" $? "$r"
 expect deny "agent: the bare name tdd-guide with effort only" "$(agent tdd-guide '' low)"
 for a in code-reviewer tdd-guide doc-updater; do
 	expect allow "agent: the bare name $a without model and effort" "$(agent "$a")"
@@ -374,7 +376,27 @@ r=$(reason "$(agent general-purpose Claude-Mythos-1)")
 expect allow "agent: general-purpose on CLAUDE-SONNET-5-5 (any case)" "$(agent general-purpose CLAUDE-SONNET-5-5)"
 expect allow "agent: Explore on Haiku (any case)" "$(agent Explore Haiku)"
 
-# --- guard-agent: the heavy roles fall back to opus/max only after a limit error of the heavy model ------
+# --- guard-agent: an agent defined on the heavy model falls back to opus/max only after its limit error --
+# The shipped table has no agent on the heavy model (design and review are on opus/max since the
+# user's decision of 2026-12-13), but a user may put a role back on it with one edit of its
+# agents/<name>.md. So the fallback is checked against a fixture plugin: its design and review agents
+# are on fable/xhigh, the others are the shipped ones, and hooks/scripts is a symlink to the real
+# scripts. guard-agent.sh finds the plugin's root two levels above its own path and lib.sh next to it.
+FX="$TMP/heavy-plugin"
+mkdir -p "$FX/.claude-plugin" "$FX/hooks" "$FX/agents"
+ln -s "$H" "$FX/hooks/scripts"
+cp "$ROOT/.claude-plugin/plugin.json" "$FX/.claude-plugin/plugin.json"
+cp "$ROOT"/agents/*.md "$FX/agents/"
+for a in architect planner code-reviewer go-reviewer database-reviewer security-reviewer typescript-reviewer seo-specialist; do
+	printf -- '---\nname: %s\ndescription: d\nmodel: fable\neffort: xhigh\n---\n\nA fixture role on the heavy model.\n' "$a" >"$FX/agents/$a.md"
+done
+fx() { AGENT_GUARD="$FX/hooks/scripts/guard-agent.sh" agent "$@"; } # fx <agent args> : the fixture's guard-agent.sh
+r=$(reason "$(fx ecc:go-reviewer sonnet)")
+[[ "$r" == *"model fable, effort xhigh in the plugin's agents/go-reviewer.md"* ]]
+check "fixture: guard-agent.sh through the symlinked hooks/scripts reads the fixture's agents/ and lib.sh" $? "$r"
+expect allow "fixture: ecc:go-reviewer without model and effort" "$(fx ecc:go-reviewer)"
+r=$(reason "$(fx ecc:tdd-guide sonnet)")
+[[ "$r" == *"model opus, effort high"* ]]; check "fixture: ecc:tdd-guide keeps the shipped opus/high" $? "$r"
 # transcript <file> <kind> : a session transcript (JSONL) with ordinary lines around one record of the
 # kind, its times relative to now. a-* is the lead's API error, b-* a subagent's failure notification.
 transcript() {
@@ -548,7 +570,7 @@ for k in a-ahead a-past a-noreset-text b-ahead b-nodate-ahead b-past b-unreadabl
 	$C_ALLOW $C_DENY; do
 	transcript "$TR/$k.jsonl" "$k" || check "fallback: the fixture $k is written" 1
 done
-fb() { agent "$1" opus max Agent "$R" "${2:-}"; } # fb <type> [transcript] : the fallback pair
+fb() { fx "$1" opus max Agent "$R" "${2:-}"; } # fb <type> [transcript] : the fallback pair, in the fixture
 for k in a-ahead a-noreset-text b-ahead b-nodate-ahead b-unreadable-30m b-with-note b-note-result b-note-worktree b-note-result-usage-worktree h1-result-after-summary $C_ALLOW; do
 	expect allow "fallback: ecc:go-reviewer on opus/max after the heavy limit ($k)" "$(fb ecc:go-reviewer "$TR/$k.jsonl")"
 done
@@ -566,15 +588,15 @@ done
 expect deny "fallback: ecc:tdd-guide (not heavy) even after the heavy limit" "$(fb ecc:tdd-guide "$TR/a-ahead.jsonl")"
 expect deny "fallback: ecc:doc-updater (not heavy) even after the heavy limit" "$(fb ecc:doc-updater "$TR/a-ahead.jsonl")"
 for p in 'opus|' '|max' 'opus|xhigh' 'sonnet|max' 'fable|max' 'Opus|max' 'opus|MAX'; do
-	expect deny "fallback: ecc:go-reviewer with ${p%|*}/${p#*|} after the heavy limit" "$(agent ecc:go-reviewer "${p%|*}" "${p#*|}" Agent "$R" "$TR/a-ahead.jsonl")"
+	expect deny "fallback: ecc:go-reviewer with ${p%|*}/${p#*|} after the heavy limit" "$(fx ecc:go-reviewer "${p%|*}" "${p#*|}" Agent "$R" "$TR/a-ahead.jsonl")"
 done
-expect allow "fallback: ecc:go-reviewer without overrides, after the heavy limit" "$(agent ecc:go-reviewer '' '' Agent "$R" "$TR/a-ahead.jsonl")"
-expect allow "fallback: ecc:go-reviewer without overrides, no evidence" "$(agent ecc:go-reviewer '' '' Agent "$R" "$TR/none.jsonl")"
+expect allow "fallback: ecc:go-reviewer without overrides, after the heavy limit" "$(fx ecc:go-reviewer '' '' Agent "$R" "$TR/a-ahead.jsonl")"
+expect allow "fallback: ecc:go-reviewer without overrides, no evidence" "$(fx ecc:go-reviewer '' '' Agent "$R" "$TR/none.jsonl")"
 r=$(reason "$(fb ecc:go-reviewer "$TR/none.jsonl")")
 [[ "$r" == *fable* && "$r" == *xhigh* && "$r" == *"model: opus"* && "$r" == *"effort: max"* && "$r" == *"limit error"* && "$r" == *reset* ]]
 check "fallback: the reason without evidence names the definition and when the fallback is allowed" $? "$r"
 [[ "$r" == *"run in the background"* ]]; check "fallback: the reason names what counts (the session's own error, or a background agent's failure notification)" $? "$r"
-r=$(reason "$(agent ecc:go-reviewer sonnet '' Agent "$R" "$TR/a-ahead.jsonl")")
+r=$(reason "$(fx ecc:go-reviewer sonnet '' Agent "$R" "$TR/a-ahead.jsonl")")
 [[ "$r" == *without* && "$r" == *"model: opus"* && "$r" == *"effort: max"* && "$r" == *"limit error"* ]]
 check "fallback: the reason for another override names the one allowed override and its condition" $? "$r"
 mkdir -p "$TMP/nopy"
@@ -582,7 +604,7 @@ for t in bash cat dirname git jq awk tr mktemp head rm sed grep; do
 	p=$(command -v "$t") && ln -sf "$p" "$TMP/nopy/$t"
 done
 out=$(python3 -I -c 'import json, sys; print(json.dumps({"tool_name": "Agent", "tool_input": {"subagent_type": "ecc:go-reviewer", "model": "opus", "effort": "max"}, "cwd": sys.argv[1], "transcript_path": sys.argv[2]}))' "$R" "$TR/a-ahead.jsonl" |
-	PATH="$TMP/nopy" "$H/guard-agent.sh")
+	PATH="$TMP/nopy" "$FX/hooks/scripts/guard-agent.sh")
 expect deny "fallback: without python3" "$out"
 [[ "$out" == *'"permissionDecision":"deny"'* && "$out" == *systemMessage* && "$(reason "$out")" == *python3* ]]
 check "fallback: without python3 the deny names the cause and the user is told" $? "$out"
@@ -594,9 +616,18 @@ out=$(fb ecc:go-reviewer "$TR/none.jsonl")
 mkdir -p "$TMP/slowpy" && cp -P "$TMP"/nopy/* "$TMP/slowpy/" && ln -sf "$(command -v timeout)" "$TMP/slowpy/timeout"
 printf '#!/bin/sh\nsleep 9\n' >"$TMP/slowpy/python3" && chmod +x "$TMP/slowpy/python3"
 out=$(python3 -I -c 'import json, sys; print(json.dumps({"tool_name": "Agent", "tool_input": {"subagent_type": "ecc:go-reviewer", "model": "opus", "effort": "max"}, "cwd": sys.argv[1], "transcript_path": sys.argv[2]}))' "$R" "$TR/a-ahead.jsonl" |
-	PATH="$TMP/slowpy" "$H/guard-agent.sh")
+	PATH="$TMP/slowpy" "$FX/hooks/scripts/guard-agent.sh")
 [[ "$out" == *'"permissionDecision":"deny"'* && "$out" == *systemMessage* && "$(reason "$out")" == *time* ]]
 check "fallback: a scan that runs out of time is told, not taken for no evidence" $? "$out"
+# The shipped plugin: design and review are on opus/max, not on the heavy model, so even after the
+# heavy model's limit error the pair is an override like any other.
+for a in architect planner code-reviewer go-reviewer database-reviewer security-reviewer typescript-reviewer seo-specialist tdd-guide doc-updater; do
+	expect deny "fallback: the shipped ecc:$a (not heavy) with opus/max even after the heavy limit" "$(agent "ecc:$a" opus max Agent "$R" "$TR/a-ahead.jsonl")"
+done
+expect deny "fallback: the shipped bare name go-reviewer with opus/max even after the heavy limit" "$(agent go-reviewer opus max Agent "$R" "$TR/b-ahead.jsonl")"
+r=$(reason "$(agent ecc:go-reviewer opus max Agent "$R" "$TR/a-ahead.jsonl")")
+[[ "$r" == *"model opus, effort max"* && "$r" == *without* && "$r" != *"limit error"* ]]
+check "fallback: the shipped ecc:go-reviewer's deny names its opus/max and offers no fallback" $? "$r"
 
 # --- guard-edit: the lead's budget of code lines per commit ------------------------------------------
 B="$TMP/budget"

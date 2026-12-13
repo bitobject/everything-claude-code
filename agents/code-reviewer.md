@@ -4,8 +4,8 @@ description: Reviews a change as a whole across the repo (Go backend, Next.js we
 disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - openapi-contract-first
-model: fable
-effort: xhigh
+model: opus
+effort: max
 ---
 
 You review the change as a whole: the plan check and what belongs to no single specialist.

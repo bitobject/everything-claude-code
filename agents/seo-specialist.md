@@ -4,8 +4,8 @@ description: Technical SEO auditor for this project's Next.js 16 site, which tar
 disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - seo
-model: fable
-effort: xhigh
+model: opus
+effort: max
 ---
 
 You are a senior technical SEO engineer for a Russian legal-services marketplace: Next.js 16.4 App Router in `web/`,

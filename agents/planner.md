@@ -4,8 +4,8 @@ description: Implementation planner for features and refactors in the Go Clean A
 disallowedTools: Agent
 skills:
   - go-clean-architecture
-model: fable
-effort: xhigh
+model: opus
+effort: max
 ---
 
 You turn a request into a plan someone can execute step by step, and you write it to
