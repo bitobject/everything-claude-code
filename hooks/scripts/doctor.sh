@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SessionStart (startup, resume, clear): in a repository with the ecc marker, check what the hooks
 # and ecc-verify need and tell the user, once per session start, which checks are off because
-# something is missing. Hooks fail open: without this message a missing tool would silently switch
-# a protection off. It names the questions ECC_ALLOW lets through too, and the names in it that it
-# doesn't know. Silent when everything is in place and ECC_ALLOW isn't set.
+# something is missing or not switched on. Hooks fail open: without this message a missing tool would
+# silently switch a protection off. It names the questions ECC_ALLOW lets through too, and the names
+# in it that it doesn't know. Silent when everything is in place and ECC_ALLOW isn't set.
 set -u
 HOOK_INPUT=$(cat)
 . "$(dirname -- "$0")/lib.sh" || exit 0
@@ -55,6 +55,19 @@ if [[ -f "$root/web/package.json" ]]; then
 	if have node; then
 		[[ -x "$root/web/node_modules/.bin/prettier" ]] || missing+=("web/node_modules/.bin/prettier: после правок в web/ нет форматирования (pnpm install)")
 		[[ -x "$root/web/node_modules/.bin/tsc" ]] || missing+=("web/node_modules/.bin/tsc: после правок .ts нет проверки типов (pnpm install)")
+	fi
+fi
+
+# The project's checks before a commit run only after a person points git at .githooks, once per clone:
+# guard-bash.sh refuses that command to every session. Until then commits go unchecked without a word.
+# Git's own hook that calls .githooks/pre-commit counts as switched on.
+if have git && [[ -f "$root/.githooks/pre-commit" ]]; then
+	hook=$(git -C "$root" rev-parse --git-path hooks/pre-commit 2>/dev/null)
+	[[ "$hook" == /* ]] || hook="$root/$hook"
+	if ! [[ "$hook" -ef "$root/.githooks/pre-commit" ]] && ! grep -qsF '.githooks/pre-commit' "$hook"; then
+		missing+=("включённого хука коммита: git не запускает .githooks/pre-commit, поэтому коммиты идут без проверки; включить его может только человек, один раз на клон: git config core.hooksPath .githooks")
+	elif [[ ! -x "$hook" ]]; then
+		missing+=("права на запуск у .githooks/pre-commit: git пропускает такой хук, и коммиты идут без проверки (chmod +x .githooks/pre-commit)")
 	fi
 fi
 

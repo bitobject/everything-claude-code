@@ -170,6 +170,29 @@ out=$(ECC_ALLOW=' Deps, WORKFLOW dep' doctor "$PATH" startup)
 grep -q 'ECC_ALLOW' <<<"$out" && grep -q 'deps, workflow' <<<"$out" && grep -q '«dep»' <<<"$out"
 check "doctor: names the questions ECC_ALLOW lets through and the names it doesn't know" $? "$out"
 out=$(ECC_ALLOW=deps doctor "$PATH" compact); [[ -z "$out" ]]; check "doctor: ECC_ALLOW is named at a session start, not after /compact" $? "$out"
+# The project's pre-commit check runs only after a person points git at .githooks, once per clone. A
+# clone without it commits unchecked, and no session can switch it on (guard-bash.sh refuses).
+on='git config core.hooksPath .githooks'
+out=$(doctor "$PATH" startup)
+! grep -q 'хука коммита' <<<"$out"; check "doctor: quiet about the commit hook in a project without .githooks" $? "$out"
+mkdir -p "$repo/.githooks" && printf '#!/bin/sh\nexit 0\n' >"$repo/.githooks/pre-commit" && chmod +x "$repo/.githooks/pre-commit"
+out=$(doctor "$PATH" startup)
+grep -q 'хука коммита' <<<"$out" && grep -qF "$on" <<<"$out"
+check "doctor: .githooks/pre-commit that git doesn't run → the command for the user" $? "$out"
+out=$(doctor "$PATH" compact); [[ -z "$out" ]]; check "doctor: the commit hook is named at a session start, not after /compact" $? "$out"
+git -C "$repo" config core.hooksPath .githooks
+out=$(doctor "$PATH" startup)
+! grep -q 'pre-commit' <<<"$out"; check "doctor: quiet once git runs .githooks/pre-commit" $? "$out"
+chmod -x "$repo/.githooks/pre-commit"
+out=$(doctor "$PATH" startup)
+grep -qF 'chmod +x .githooks/pre-commit' <<<"$out" && ! grep -qF "$on" <<<"$out"
+check "doctor: a hook without the execute bit, which git skips → chmod, not the switch" $? "$out"
+chmod +x "$repo/.githooks/pre-commit"
+git -C "$repo" config --unset core.hooksPath
+printf '#!/bin/sh\nexec .githooks/pre-commit\n' >"$repo/.git/hooks/pre-commit" && chmod +x "$repo/.git/hooks/pre-commit"
+out=$(doctor "$PATH" startup)
+! grep -q 'pre-commit' <<<"$out"; check "doctor: quiet when git's own hook calls .githooks/pre-commit" $? "$out"
+rm -r "$repo/.githooks" "$repo/.git/hooks/pre-commit"
 
 # --- without the marker every hook does nothing ---------------------------------------------
 bare="$TMP/bare"
