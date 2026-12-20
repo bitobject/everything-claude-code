@@ -37,8 +37,8 @@ jobs), `ecc:nextjs-patterns` (web).
   has no steps yet: say so.
 - A file, not only a chat message: the user can read and edit it, it survives compaction and new
   sessions, and the reviewers check the change against it.
-- Reply with the path, the open questions, a five-line summary and the steps marked
-  `Review: full` with their reasons; not the whole plan.
+- Reply with the path, the open questions, a five-line summary, the `Card:` lines in full and the
+  steps marked `Review: full` with their reasons; not the whole plan.
 
 The level of detail expected in criteria and steps (an example, not the format):
 
@@ -52,6 +52,8 @@ The level of detail expected in criteria and steps (an example, not the format):
   internal/leads/usecase: AssignLead{leads}.Handle via leads.Update. Test: lead_test.go table;
   the use case on the fake store, conflict case included
   (`cd backend && go test -race ./internal/leads/...`). Covers: AC1, AC2 (rules).
+  Card: «Assign a lead to a lawyer (signed-in staff)» — new: a new lead goes to a lawyer. Only a new
+  one can be assigned; when two people assign at once, one wins and the other sees it is taken.
 - [ ] 2. Storage — queries/leads.sql (GetLeadForUpdate, UpdateLead), sqlc generate,
   LeadRepository.Update; a subtest in the store contract suite if the port changed. Test: the
   suite on PostgreSQL. Covers: AC1 (state is saved).
@@ -75,18 +77,31 @@ The level of detail expected in criteria and steps (an example, not the format):
   merges in the same step as its handler: every module's handler together implements the
   generated server interface, so an operation without a handler breaks the build.
 - Every behavior change has a test named in the plan, at the layer that owns the behavior.
+- A step that changes what a module can do names the card it changes (`go-clean-architecture`, "The
+  module's document") on lines of its own under the step:
+  `Card: «<capability> (<who>)» — <new, or what changes>`. Write the text the user will read in the
+  module's `CLAUDE.md`, in their words: who may do it, exceptions, limits, nuances. They approve it
+  with the plan, before any code, and the implementer puts it into the document first. It belongs to
+  the first step whose tests prove it; until a later step lets people use it, the card says so under
+  «Ещё не готово», and that step takes the line out. Storage, a refactoring or a web screen for what
+  the module could already do changes no card. In a module whose document has another format, name
+  the section.
+- A check changes only as a step that says so: a new exception in a closed list, a loosened lint or
+  architecture rule, a removed probe. It is a question for the user first; the answer goes under
+  "Decisions".
 - Small steps that merge: each step is one change that can merge to main by itself, ideally
   within a day, about 100 changed lines (generated code aside). Split anything bigger, and
   anything that touches more than one module's internals. Keep unfinished behavior unreachable
   for users (the web entry point comes last) or behind a flag: a config value, off by default,
   that a named later step removes.
 - Breaking contract or schema changes are planned as expand → migrate → contract, across releases.
-- Mark a risky step for a full review (the full review team sees it) with one line of its own
+- Mark a risky step for a full review (the full review team gets the mark) with one line of its own
   under the step, the mark and the whole reason on that one line: `Review: full — <reason>`.
   Risky: sign-in and sessions; money; personal data; migrations of existing data; a breaking or
   new public API; cross-module flows. The reason says which and why
   (`Review: full — money: a payment changes the balance`); `ecc-plan check` refuses a mark without
-  a reason or with any value but `full`. The last step of a plan gets the full review anyway.
+  a reason or with any value but `full`. The review itself runs once, after the plan's last step,
+  over the whole plan: the mark tells the team where to look hardest.
 - If an open question changes the steps, stop after "Open questions" and return them; the
   questions are asked of the user, the answers go under "Decisions", then you finish the steps.
   Never fill a gap with a guess.

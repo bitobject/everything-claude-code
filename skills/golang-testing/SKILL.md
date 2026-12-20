@@ -27,6 +27,12 @@ drives these tests is in the `tdd-workflow` skill.
 - Mark helpers with `t.Helper()` so failures point at the caller.
 - One behavior per test or per table row; name it after the behavior
   (`TestCreateLeadKeyReusedWithAnotherBody`).
+- A test that holds a rule of the module (a limit, an exception, who may do what) has a comment above
+  it that begins with its name and says which rule and why it is so, in words a person who doesn't
+  read Go understands (`// TestCreateLeadLimitPerPhone: the fourth lead from one phone within 24 hours
+  is refused, because …`). The module's `CLAUDE.md` only names the test, so the details and the reason
+  live here; `grep -rhE '^// Test' internal/<module>` lists them. A comment that only repeats the name
+  says nothing: leave it out of a test that checks plumbing.
 - Test data is generated: phone numbers like `+79991234567`, never real client data.
 
 ## Which test for which layer

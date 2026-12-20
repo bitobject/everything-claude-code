@@ -14,8 +14,9 @@ Detail: skill `postgres-patterns`; reviewer agent `database-reviewer`.
 - **Migrations are goose SQL files**, one sequence, embedded in the binary, run by `api migrate`
   under the owner role. Create one with `make migration name=<module>_<what>` (a timestamped name;
   archtest checks a module's migrations by that prefix);
-  `make migrations-fix` renumbers it right before merging. Never edit a migration that has been
-  applied anywhere; add a new one. River's migrations are written by `go run ./cmd/rivermigrations`.
+  `make migrations-fix` renumbers it before the plan's gate, so that the gate checks the file that
+  merges (CI refuses a timestamped name). Never edit a migration that has been applied anywhere; add
+  a new one. River's migrations are written by `go run ./cmd/rivermigrations`.
 - **Breaking changes are staged**: expand (add nullable column / new table) → backfill in batches →
   switch code → contract (drop) in a later release.
 - **Locks**: the migration session has `lock_timeout = 5s`; one DDL statement on a hot table per

@@ -37,6 +37,21 @@ Loaded every session; keep it short. Plugin commands are namespaced `/ecc:<name>
   type, given the handover and the original brief. Every new round of work goes to a fresh agent
   with a brief built from files, not to an old agent. Agents read the sections they need, not whole
   large files.
+- **Token economy**, for the lead and every agent alike: every printed line stays in the context and
+  is sent again each turn, and agents are the biggest cost.
+  - Read narrowly: `git diff --stat` / `git show --stat` first, then `git diff -- <file>` only for
+    the file at hand; `grep -n`, files with offset and limit, the needed sections of documents. No
+    whole diffs, whole large files or long command output — an implementing agent checks its own
+    change by `--stat` and the one file it doubts, not by printing the patch. A reviewer reads the
+    diff it reviews, file by file or area by area, never all at once.
+  - Tests without `-v`; on a failure read only the failing part of the log.
+  - Replies to the user are short: the outcome, its evidence in a line, what comes next; no diffs or
+    document excerpts unless the user asks. An agent's report is short too: the commit, one line per
+    red or green run, files, hook questions.
+  - Questions to the user and the Assumptions section — the lead's and an agent's — keep their usual
+    full form (options, a recommendation, the reasons). Brevity never hides a failure: a red run or a
+    failed check is still reported.
+  - Every brief carries these rules in its own words: an agent may not load this file.
 - **Small batches**: about 100 changed lines (generated code aside) is a normal change; cut work so
   each step can merge to main within a day; unfinished work stays behind a flag.
 - **No guessing.** If the request, docs or code don't say how something should behave, ask with
@@ -45,22 +60,39 @@ Loaded every session; keep it short. Plugin commands are namespaced `/ecc:<name>
   (`go list -m -versions`, `npm view <pkg> version`, release notes). Never from memory.
 - **Library behavior is read, not assumed**: `go doc <pkg>.<Symbol>` / `-src`, the module cache,
   official docs (context7) before relying on what pgx, River, goose, Next.js or React does.
+- **What a module can do is written first.** Behavior changes → the module's `CLAUDE.md` (a card in
+  the users' words, approved with the plan), then the test, then the code, in one commit. A
+  refactoring or one more test of an old rule changes no card. The cases of a rule and its reason are
+  in the comment of the test that holds it, not in more paragraphs; a rule goes away only by the
+  user's decision. The format is the project's (its root `CLAUDE.md`); by default, capability cards
+  (the `go-clean-architecture` skill, "The module's document").
+- **A principle of every module is a check, not text.** It explains the violation, keeps a closed
+  list of exceptions with their reasons and has a probe it must catch. A new exception, a looser rule
+  or a removed probe is the user's decision, and the plan's review lists every such change.
 - **Tests first** (`/ecc:tdd`); a bug fix starts with a failing test that reproduces it. Existing
   test expectations change only when the requirement changes.
-- **Done** = `/ecc:verify` (`ecc-verify full`) green once per step that changes code: at its end,
-  after every edit of the step, its docs included, and before the merge to main; then **Review**
-  for anything non-trivial. A change of docs only is checked with
-  `make docs-check` (and `ecc-plan check` for a plan), with no full run; the report then says so on
-  a line that starts «НЕ ПРОВЕРЕНО:». Report real output; never weaken a check to pass it.
+- **Done** = `/ecc:verify` (`ecc-verify full`) green once per plan, after its last step, over the
+  plan's combined diff, and before a push; for a change without a plan, once at its end. A step of a
+  plan shows only the red and green runs of its packages' tests (no tidy or generate checks, no
+  `go fix`) and is committed with a line that starts «НЕ ПРОВЕРЕНО:». Where the project has
+  `.githooks/pre-commit`, the commit itself runs `make principles` on what is staged (a commit of
+  documents or `web/` only gets `make docs-check`). So don't run lint, arch or that target by hand
+  before a commit, give `git commit` a timeout of 5 minutes, and on a refusal fix the cause, never
+  the check. After the plan's last step: gate → **Review** → one fix round → gate → commit. A mutant
+  pass (breaking the code on purpose to see which test notices) runs only with the user's consent for
+  that plan. A change of docs only is checked with `make docs-check` (and `ecc-plan check` for a
+  plan), with no full run; the report then says so on a line that starts «НЕ ПРОВЕРЕНО:». Report real
+  output; never weaken a check to pass it.
 - **Review** (`/ecc:code-review`): `ecc-verify status` reads the ledger; on `NOT VERIFIED` the gate
   runs once, before any reviewer, and reviewers never run it. `ecc-review-route` names the team
-  from the changed paths and the plan step: exactly that team, never one of your own. A step marked
-  `Review: full — <reason>` and the last step of a plan get the full team. Reviewers review the
-  diff (or the range they were given) and the unchanged code it calls or relies on, as far as the
-  diff reaches it; a reviewer's probe is two hook questions to the user (writing the test and
-  deleting it). A finding's `Guard:` (a lint rule or a test) lands in the same edit as its fix;
-  `Later: step <n>` goes into that step of the plan, `Later: stage <stage>` where the project's
-  `CLAUDE.md` says.
+  from the changed paths and the plan step: exactly that team, never one of your own. The review
+  runs once per plan, after its last step, with the full team over the plan's combined diff; no
+  review after a single step, even one marked `Review: full — <reason>`: the mark and its reason go
+  to the team. Reviewers review the diff (or the range they were given) and the unchanged code it
+  calls or relies on, as far as the diff reaches it; a reviewer's probe is two hook questions to the
+  user (writing the test and deleting it). A finding's `Guard:` (a lint rule or a test) lands in the
+  same edit as its fix; `Later: step <n>` goes into that step of the plan, `Later: stage <stage>`
+  where the project's `CLAUDE.md` says.
 - **Git**: one concern per change; conventional commit messages (`feat(leads): assign lead`);
   never commit secrets, `.env`, dumps or generated data from production; never `--no-verify`;
   push and open PRs only when asked.

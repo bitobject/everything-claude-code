@@ -19,8 +19,8 @@ and deviations: `docs/adr/` (an accepted ADR wins over `STACK.md`).
 - `backend/cmd/api`, `backend/cmd/worker` — composition roots (wiring only).
 - `backend/internal/<module>/{contract,entity,usecase,repository/postgres,delivery/{httpapi,worker,facade},gateway}`
   — full modules; a thin module is one package with its queries. Modules: <list them with one
-  line each and their profile>. Each has a `CLAUDE.md` (purpose, profile, public API, events,
-  invariants, data, dependencies); it loads when Claude touches that module. Another module is
+  line each and their profile>. Each has a `CLAUDE.md` of capability cards: what the module can do,
+  for whom, with which exceptions; it loads when Claude touches that module. Another module is
   reached only through its `contract` package.
 - `backend/internal/api` — request validation against the contract, problems for rejected
   requests. `backend/internal/platform/*` — pool, migrations, server and middleware, events bus,
@@ -31,7 +31,8 @@ and deviations: `docs/adr/` (an accepted ADR wins over `STACK.md`).
 - `web/src/app/(public)` — indexable pages; `web/src/app/(private)` — the cabinets (`account`, `cabinet`, `admin`);
   `web/src/lib/api/` — generated schema + server/browser clients.
 - `docs/plans/<slug>.md` — plans (acceptance criteria, steps); `docs/adr/` — decisions (MADR 4.0);
-  `docs/architecture/` — subdomains, context map, C4, glossary.
+  `docs/architecture/` — subdomains, context map, C4, and the glossary: the only place for the names
+  of concepts, where a new one gets its name before the code.
 
 ## Commands
 - `make tools` — pinned release binaries from `tools/tools.lock` into `backend/bin/`, SHA-256 checked
@@ -41,14 +42,21 @@ and deviations: `docs/adr/` (an accepted ADR wins over `STACK.md`).
 - `/ecc:verify` (`ecc-verify full`: it runs `make check` and `cd web && pnpm check` and records the
   result for the plugin's Stop gate) — **definition of done**; CI runs `make ci`.
   `make ci` — what CI runs (shuffled tests on PostgreSQL, the contract's breaking-change gate).
+- <Once the project has them: `make principles` — what no commit may break, run by
+  `.githooks/pre-commit` on what is staged; `make docs-check` — links and the format of the module
+  documents. The hook is switched on once per clone, by a person:
+  `git config core.hooksPath .githooks`.>
 - One Go test: `cd backend && go test -race -run TestName ./internal/leads/usecase/`.
 - PostgreSQL tests need `TEST_DATABASE_URL` (the schema owner's DSN: `<how to get one>`); without
   it `make test` adds `-short` and skips them; a run without `-short` and without it fails.
 - `make run` / `cd web && pnpm dev` — local servers (<ports>).
 
 ## Workflow
-- Non-trivial work: `/ecc:plan` (writes `docs/plans/<slug>.md`) → user says "go" → per step:
-  `/ecc:tdd docs/plans/<slug>.md step <n>` → `/ecc:verify` → `/ecc:code-review` (checks the plan).
+- Non-trivial work: `/ecc:plan` (writes `docs/plans/<slug>.md`; its `Card:` lines say what each
+  module's document will promise) → user says "go" → step by step, a commit each:
+  `/ecc:tdd docs/plans/<slug>.md step <n>` → after the plan's last step, once: `/ecc:verify` →
+  `/ecc:code-review` (checks the plan) → one round of fixes → `/ecc:verify`. The whole order:
+  `.claude/rules/workflow.md`.
 - New module: `/ecc:new-module <name> <capability>`. API change: the `openapi-contract-first` skill.
 - Ask (AskUserQuestion, options + recommendation) when the spec, docs or code don't decide something.
 - Minor choices made without asking go in an **Assumptions** section at the end of the reply.
@@ -66,8 +74,13 @@ analytics, test fixtures or prompts. Use generated data. Don't read `.env*` or s
 
 ## Where knowledge goes
 1. Mechanically checkable → a test, lint rule (`.golangci.yml` forbidigo), `.go-arch-lint.yml`, or a hook.
+   A principle of every module → a check that explains the violation, with a closed list of exceptions
+   and a probe it must catch; a new exception is the user's decision. No document repeats it.
 2. One area → `.claude/rules/<area>.md` with `paths:`.
-3. One backend module → its `backend/internal/<module>/CLAUDE.md` (same headings in every module).
+3. One backend module → its `backend/internal/<module>/CLAUDE.md`: a card per thing the module can do
+   (who, exceptions, nuances, why, the tests that hold it), in the users' words, under 15 000
+   characters. No names from the code outside the card's line of tests; the cases of a rule are in
+   the comments of those tests. Sample: <the module to copy>.
 4. Procedure → `.claude/skills/<name>/SKILL.md`.
 5. Short, everywhere → Conventions above.
 6. Decision with trade-offs → `docs/adr/NNNN-<title>.md` (MADR 4.0, from `docs/adr/TEMPLATE.md`).

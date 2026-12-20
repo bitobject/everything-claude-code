@@ -19,10 +19,12 @@ full, `notifications` is thin); don't invent new ones.
    `docs/architecture/subdomains.md` and `context-map.md` don't say.
 
 Then:
-1. `backend/internal/<name>/CLAUDE.md` from the project's module template
-   (`${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md` when the project has none): purpose and the
-   boundary reason, profile and the criterion that decided it, glossary, public API, events,
-   invariants, data (personal data named), dependencies, commands. "none" where empty.
+1. `backend/internal/<name>/CLAUDE.md` in the project's format (its root `CLAUDE.md` names the sample;
+   otherwise `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`, capability cards): purpose and the
+   boundary reason, the profile and the criterion that decided it, the card of the first function,
+   personal data in words, dependencies, commands. The card comes before the code, in the users'
+   words; show its text to the user unless the plan already has it. Names of the module's concepts go
+   into `docs/architecture/glossary.md` and stay there. No lists of use cases, tables or events.
 2. **Full profile** (`reference/backend/internal/leads`):
    - `entity/`: package doc stating the capability; only what the first use case needs;
    - `usecase/`: the first use case as its own type (`New<UseCase>(ports…)`, `Handle`), its ports
@@ -40,7 +42,12 @@ Then:
 5. `.go-arch-lint.yml`: copy the leads block (full) or the notifications block (thin), rename,
    add the module's arrows to the module graph at the top; record the same arrows in
    `docs/architecture/context-map.md`. `internal/archtest` picks the module up by itself.
-6. Run `make generate`, then `/ecc:verify` (`make check`; with `TEST_DATABASE_URL` so the
-   repository tests run).
+6. The tests that prove the card get a comment that begins with their name (which rule, and why), and
+   their names go into the card's «Проверки». A principle the module must keep like every other one
+   is a check, not a sentence in its document: if the project's checks don't pick the module up by
+   themselves (its list of modules, who may call which operation), add it where they expect it.
+7. Run `make generate`, then the module's tests with `TEST_DATABASE_URL` set, so the repository tests
+   run. As a step of a plan the module stops here, and the gate runs after the plan's last step (the
+   project's `.claude/rules/workflow.md`); as a change of its own it ends with `/ecc:verify`.
 
 Don't add speculative entities, ports, events or endpoints: the first use case drives what exists.

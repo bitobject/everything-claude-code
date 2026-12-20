@@ -12,6 +12,8 @@ import (
 	"example.com/app/internal/leads/entity"
 )
 
+// TestParsePhone: a phone is +7 and 10 digits, nothing else. The form normalizes what a person types,
+// so a number in another shape here is a mistake of the form, not a spelling to guess at.
 func TestParsePhone(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -37,6 +39,8 @@ func TestParsePhone(t *testing.T) {
 	}
 }
 
+// TestPhoneIsMaskedWhenPrinted: a phone that gets into a log line or an error text by accident is
+// still not readable there: the type masks itself, so nobody has to remember to do it.
 func TestPhoneIsMaskedWhenPrinted(t *testing.T) {
 	p, err := entity.ParsePhone("+79991234567")
 	if err != nil {
@@ -89,6 +93,8 @@ func TestNewLeadRefusesZeroValues(t *testing.T) {
 	}
 }
 
+// TestLeadAssign: only a new lead can be assigned. A second lawyer gets a refusal instead of taking
+// over a lead somebody already works on.
 func TestLeadAssign(t *testing.T) {
 	phone, topic, city := validParts(t)
 	lead, err := entity.NewLead(uuid.NewV7(), phone, topic, city, time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC))

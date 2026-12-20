@@ -25,9 +25,17 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
    decision. Without a plan: restate the requirement as observable behaviors (inputs → outputs,
    state changes, errors, events, jobs, HTTP responses); a non-trivial change goes to
    `/ecc:plan` first. Ask if a behavior is ambiguous instead of guessing.
-2. **Read before writing**: the module's `CLAUDE.md`, its entity, use cases, ports and tests,
-   and the closest example in the reference.
-3. **Plan the layers.** For each behavior, the lowest layer that can show it:
+2. **Read before writing**: in the module's `CLAUDE.md` the card of the function you change and the
+   pitfalls; the details of its rules in the tests that card names (their comments say what each
+   holds and why); the entity, use cases and ports you touch; the closest example in the reference.
+3. **The card, then the layers.** When the step changes what someone can do, an exception, a limit or
+   a nuance, put it into the module's `CLAUDE.md` before the first test, with the text of the plan's
+   `Card:` line, in the users' words (`go-clean-architecture`, "The module's document"). The behavior
+   changes and the step has no such line: stop and ask, the user approves that text; in an older
+   plan that has no `Card:` lines at all, take the words from the acceptance criteria and quote the
+   card in the report. A refactoring, or one more test of an old rule, changes no card. The tests it
+   names in «Проверки» go in as they appear; everything lands in the step's one commit.
+   Then, for each behavior, the lowest layer that can show it:
    rule → `entity`; orchestration, permissions, transactions, events → `usecase`;
    SQL, constraints, locking → `repository/postgres`; status codes, problem bodies, the contract →
    `delivery/httpapi`; rendering and interaction → web.
@@ -41,12 +49,20 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
 7. Repeat for the next behavior, inside out: entity → use case → storage → contract + delivery →
    wiring. A new operation's contract and handler land together (the generated interface needs
    the handler).
-8. **Finish.** `go test -race ./...` with `TEST_DATABASE_URL` set when storage, workers or wiring
-   changed (and the web suite if touched); then `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full` (it runs
-   `make check`, says which test mode ran and records the result; anything but PASS goes in the
-   report as a line that starts with `NOT VERIFIED:` and the reason). When the
-   plan step is done, tick it: `${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan tick docs/plans/<slug>.md <n>`.
+8. **Finish.** `go test -race` over the packages you changed and those that use them, with
+   `TEST_DATABASE_URL` set when storage, workers or wiring changed (and the web tests if touched).
+   What else runs is in the project's `.claude/rules/workflow.md`. By default the full gate runs once
+   per plan, after its last step, and the lead runs it: a step ends with its red and green runs, and
+   the report and the commit message have a line that starts with `NOT VERIFIED:` (or
+   «НЕ ПРОВЕРЕНО:») and the reason. A change outside a plan, or a brief that asks for the gate:
+   `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full` (it runs `make check`, says which test mode ran and
+   records the result; anything but PASS goes in that same line).
+   When the plan step is done, tick it: `${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan tick docs/plans/<slug>.md <n>`.
    If it refuses (no such step, already ticked), report that; don't edit the box by hand.
+   If the brief asks you to commit: where the project has `.githooks/pre-commit`, the commit itself
+   runs `make principles`, so give `git commit` a timeout of 5 minutes and don't run those checks by
+   hand before it. A refusal names a cause: fix the code or the card, never the check, its list of
+   exceptions or its probe.
 
 ## Per layer (short version; details in `golang-testing`)
 
@@ -75,7 +91,9 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
 
 - No production code without a failing test that needs it (except `cmd` wiring and generated
   code).
-- One behavior per test; the name says the behavior (`TestCloseNewLeadIsConflict`).
+- One behavior per test; the name says the behavior (`TestCloseNewLeadIsConflict`). A test that holds
+  a rule of the module gets a comment above it that begins with its name: which rule, and why it is
+  so. The module's document points at tests, so the reason is written nowhere else.
 - Tests assert outcomes through exported APIs; never test unexported functions, never assert on
   logs, never mock what you do not own (pgx, `http.Client`): fake the port instead.
 - `t.Context()` everywhere; `t.Fatal` only from the test goroutine; no shared database state;
@@ -83,7 +101,8 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
 - Respect the dependency rule while making tests pass: if a test tempts you to import pgx or
   `net/http` into `entity`/`usecase`, add a port instead (depguard and go-arch-lint fail it anyway).
 - Do not weaken or delete an existing test to get green. If a requirement changed, say which test
-  encodes the old behavior and update it explicitly.
+  encodes the old behavior and update it explicitly, with its comment and its card. A rule that goes
+  away without the plan saying so is the user's decision: ask.
 - Coverage is a signal: after the feature, read uncovered branches in `entity`/`usecase` and add
   tests for missing behaviors. Do not write tests to reach a percentage.
 
@@ -91,12 +110,14 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
 
 Reproduce with a failing test at the lowest layer that shows the bug, confirm the failure matches
 the report, fix minimally, keep the test. Check sibling cases (other states, other modules) and add
-table rows for them.
+table rows for them. A card that already says the right thing doesn't change; a card that said the
+wrong thing, or nothing, does.
 
 ## Output
 
 ```text
 Plan: docs/plans/close-lead.md step 1 (AC1, AC2) — ticked (ecc-plan tick)
+Card: «Close a lead (signed-in staff)», new — internal/leads/CLAUDE.md
 Behaviors: 1) assigned lead closes 2) new lead cannot close (409 lead.not_closable) 3) LeadClosed published
 
 RED   entity  TestLeadClose/new_lead_cannot_close     — want ErrNotClosable, got nil
@@ -106,6 +127,7 @@ GREEN usecase CloseLead.Handle: Update + Publish in one unit of work
 REFACTOR shared status parsing
 
 go test -race ./internal/leads/...  PASS (-short: repository tests not in this step)
+NOT VERIFIED: the full gate runs once, after the plan's last step (this is step 1 of 4)
 Files: ...
 Open questions: ...
 ```

@@ -14,6 +14,10 @@ Architecture and layer order: `go-clean-architecture`. Browser journeys: `e2e-ru
 
 ## The loop
 
+Before the loop, the words: when the change alters what a module can do, its card in the module's
+`CLAUDE.md` says so first (`go-clean-architecture`, "The module's document"). The card is what the
+user approved, the test holds it, the code makes it true.
+
 1. **Red.** Write one test for one behavior. Run it. Read the failure: it must fail because the
    behavior is missing (wrong value, missing error), not because of a typo or a broken setup.
    A compile error on a symbol you have not written yet is an acceptable first red; add a stub
@@ -39,6 +43,8 @@ it. With a plan, implement one step and tick it in the same change
 ### 1a. Entity: the rule
 
 ```go
+// TestLeadClose: only an assigned lead closes. Until a lawyer has taken it there is nothing to finish,
+// and a second close would overwrite the time of the first.
 func TestLeadClose(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -63,6 +69,9 @@ func TestLeadClose(t *testing.T) {
 	}
 }
 ```
+
+The comment above the test begins with its name and says which rule it holds and why: the module's
+document only names the test, so the reason is written here and nowhere else.
 
 Red: `l.Close undefined` → add `func (l *Lead) Close(at time.Time) error { return nil }` →
 red on "new lead cannot close" → implement the rule → green. Invariants, state transitions and
@@ -122,11 +131,17 @@ idempotency; pin the args with a golden-JSON test.
 
 ### 4. Check
 
-`${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full`: it runs `make check` (and `pnpm check` when web
-changed). Set `TEST_DATABASE_URL` when storage, workers or wiring changed; without it the result is
-PARTIAL (also when a package whose tests use `pgtest` changed), and the report gets a line that
-starts with `NOT VERIFIED:` and the reason. CI runs `make ci` (shuffled order, the breaking-change gate). A
-Playwright journey covers the feature end to end when users see it (see Web below).
+A step ends with the tests of the packages it changed, red and then green, with `TEST_DATABASE_URL`
+set when storage, workers or wiring changed. Its commit runs `make principles` where the project has
+`.githooks/pre-commit`: a refusal is fixed in the code or the card, never in the check.
+
+The gate, `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full`, runs where the project's
+`.claude/rules/workflow.md` puts it: by default once per plan, after its last step, and at the end of
+a change that has no plan. It runs `make check` (and `pnpm check` when web changed). Until it has run,
+the report has a line that starts with `NOT VERIFIED:` and the reason. Without `TEST_DATABASE_URL` the
+result is PARTIAL when storage, workers or wiring changed (also when a package whose tests use
+`pgtest` changed), which is that same line. CI runs `make ci` (shuffled order, the breaking-change
+gate). A Playwright journey covers the feature end to end when users see it (see Web below).
 
 ## Bug fixes
 
@@ -142,6 +157,8 @@ Playwright journey covers the feature end to end when users see it (see Web belo
   API that pin current behavior.
 - Move in small steps, running the package tests after each.
 - Tests that break on a pure refactor were testing structure: rewrite them against behavior.
+- What the module can do hasn't changed, so its card doesn't either. A renamed test takes its card's
+  «Проверки» along.
 
 ## Web (Next.js)
 
@@ -238,8 +255,10 @@ missing a test. There is no percentage gate. See `/ecc:test-coverage`.
 ## Done means
 
 - Every new behavior and every bug fix has a test that failed before the change.
-- Tests describe behavior in their names and assert outcomes, not calls.
-- `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full` printed PASS (it runs `make check` and `pnpm check`;
-  with PostgreSQL when storage, workers or wiring changed); nothing skipped except the PostgreSQL
-  tests under `-short` in the local loop.
+- Tests describe behavior in their names and assert outcomes, not calls. A test that holds a rule
+  says above it which rule and why.
+- The card of the capability says what changed, in the same commit; a refactoring left it alone.
 - The contract test covers each new or changed operation, including its error responses.
+- The tests of the changed packages are green, with PostgreSQL when storage, workers or wiring
+  changed. For the plan as a whole, `${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full` printed PASS after its
+  last step (it runs `make check` and `pnpm check`); before that the report says `NOT VERIFIED:`.

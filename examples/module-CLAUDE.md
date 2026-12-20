@@ -1,5 +1,24 @@
 <!-- Template for backend/internal/<module>/CLAUDE.md (ecc plugin: examples/module-CLAUDE.md).
 
+What the file is: what the module can do, for whom and with which exceptions, in the users' words, one
+card per capability. It is not a retelling of the code. What it leaves out has a home of its own, and
+a copy here would only drift and grow until no session can load the file:
+- each case of a rule: the test that holds it, with a comment above it that says what it holds and why;
+- names in code: docs/architecture/glossary.md, where a new concept gets its name before the code;
+- what an operation answers: api/openapi.yaml; columns and rights: the migrations;
+- a principle every module keeps (layers, who may call what, isolation, masking): a check, never text.
+
+When it changes: behavior changes → the card first, then the test, then the code, in one commit. A
+refactoring, a faster query or one more test of an old rule changes no card.
+
+The format (the project's `make docs-check` may hold it, so keep the Russian names as they are):
+- the section «Возможности» is always there, without cards until there is something to say;
+- a card is `### <what one can do> (<who>)`, one or two sentences and the items below; an item with
+  nothing to say is left out, but never «Проверки»;
+- names from the code, anything in backticks, stand only in «Проверки»: tests that exist, the few
+  that prove the card, not every test there is. So a card lands together with its first test;
+- the whole file stays under 15 000 characters.
+
 How Claude Code loads it: the root CLAUDE.md loads at launch; this file does not (unless Claude is
 started inside this directory). It loads the first time Claude, or a subagent such as a reviewer,
 reads, writes or edits a file anywhere under backend/internal/<module>/; a Bash cat or head of a
@@ -7,67 +26,54 @@ single file counts as a read. After /compact it comes back only when such a file
 Block HTML comments like this one are stripped before the text reaches Claude: guidance here costs
 no context, the visible text does.
 
-Keep the visible text under about 60 lines. Write only what Claude can't read from the code: why
-the boundary exists, rules a signature doesn't show, which data is personal, which dependencies are
-allowed. Point to files instead of copying them; copied code drifts.
+Write paths in backticks, outside the cards. An at sign followed by a path, outside backticks, is an
+import: the file is loaded together with this one (it saves no context), relative paths resolve from
+this file's directory, imports nest at most four levels, and a file outside the repository needs a
+one-time approval. Nothing here needs an import.
 
-Write paths in backticks. An at sign followed by a path, outside backticks, is an import: the file
-is loaded together with this one (it saves no context), relative paths resolve from this file's
-directory, imports nest at most four levels, and a file outside the repository needs a one-time
-approval. Nothing here needs an import.
-
-Every module uses the same headings in the same order, because agents and reviewers look for them.
-Replace each <hint>; write "none" instead of deleting a section. -->
+Replace each <hint>. Leave out a section with nothing to say, except Purpose, «Возможности» and
+«Личные данные» (there write «нет»). -->
 
 # <module> module
 
 ## Purpose
-<One or two sentences in the users' words: the business capability this module owns, and why it is
-a module of its own (its own language, a consistency boundary, a different pace of change).>
-Subdomain: <core | supporting | generic> (`docs/architecture/subdomains.md`).
-
-## Profile
-<full | thin>: <the criterion that decided it>.
+<Одно-два предложения словами пользователей: чем владеет модуль и почему он отдельный: свой язык,
+граница согласованности, свой темп изменений.>
+Профиль: <full | thin> — <критерий, который это решил>. Поддомен: <основной | поддерживающий |
+общий> (`docs/architecture/subdomains.md`).
 <!-- full if at least one holds: a lifecycle or state machine; money or legal obligations;
 invariants across several fields or aggregates; several entry points (HTTP, jobs, other modules);
 about 10 or more use cases. thin otherwise (reference data, content). The layout of each profile is
 in the go-clean-architecture skill; a thin module still has its own schema and its own contract. -->
 
-## Glossary
-<Terms of this module that an agent would otherwise name or use differently, one line each:>
-- **<Term>** (<Russian term users say>) — <meaning here>; <not to be confused with …>.
+## Возможности
+В карточке нет имён из кода, кроме строки «Проверки». Меняется поведение — сначала меняется
+карточка, потом тест и код; новое исключение или нюанс — это новый тест.
 
-## Public API
-<!-- The contract package is all that other modules may import from this module: a facade, DTOs
-and events. Name them and point to the files; don't copy signatures. -->
-- Facade: `contract.<Name>` (`contract/<file>.go`) — <who calls it, for what>.
-- DTOs: <the main ones>.
-- What callers must know that the signatures don't say: <idempotency, ordering, limits, or none>.
+### <Что можно сделать> (<кто>)
+<Что человек делает и что получает.>
+- **Исключения:** <кому и когда нельзя и что он увидит>.
+- **Нюансы:** <сроки, лимиты, повтор, одновременные действия: то, чего человек не ждёт>.
+- **Ещё не готово:** <что обещано, но пока не работает, и в каком плане>.
+- **Почему:** <решение заказчика или ADR>.
+- **Проверки:** `<TestName>`, `<TestName>`.
 
-## Events
-<!-- Published events carry IDs and facts that never change, never personal data, and change only
-by adding fields. Subscribers are wired in cmd, so don't list them here: the context map shows
-who listens. -->
-- Published (`contract/<file>.go`): <`<Event>` v1 — when it fires>.
-- Consumed: <`<other>.<Event>` v1 → `delivery/worker/<file>.go` — what happens; idempotent by <key>>.
+## Личные данные
+- <Словами, без столбцов: что хранится, сколько, кто это видит и что стирает.>
 
-## Invariants
-<Rules that must always hold, each with where it is enforced and the test that proves it:>
-- <Only a new lead can be assigned> — `entity.<Type>.<Method>`; `<TestName>`.
+## Легко спутать
+- **<Одно> и <другое>:** <чем отличаются>.
 
-## Data
-- Schema `<module>`; tables: <name — what one row is>.
-- Personal data: <columns and what they hold (phone, name, problem description), or none>.
-- Retention and deletion: <when rows are deleted or anonymized; how a deletion request reaches
-  them>.
+## Ловушки
+- <Что легко сломать, не зная этого: порядок блокировок, чего нельзя добавить и почему.>
 
-## Depends on
-<!-- Everything this module calls, and nothing else is allowed; it must match the arrows in
-docs/architecture/context-map.md and the go-arch-lint configuration. -->
-- `<other>` — sync: port `usecase.<Port>`, adapter `gateway/<other>` over `<other>/contract`; <why>.
-- `<other>` — events: `<Event>` v1.
+## Связи
+- Отдаёт через `contract`: <что и кому, словами>. Берёт: <у какого модуля, что и зачем>. Те же
+  стрелки — в `docs/architecture/context-map.md`.
+- Имена понятий в коде — [глоссарий](../../../docs/architecture/glossary.md), новое понятие получает
+  имя там до кода.
+- Ответы операций — `api/openapi.yaml`; столбцы и права — миграции.
 
 ## Commands
-- Tests of this module: <e.g. `cd backend && go test -race ./internal/<module>/...`>.
-- Repository tests need PostgreSQL: <how they get a database here>.
-- Boundaries: `cd backend && bin/go-arch-lint check`. Done: `/ecc:verify`.
+- Тесты: `cd backend && go test -race ./internal/<module>/...`; <откуда взять базу>.
+- Правила по месту: `cd backend && grep -rhE '^// Test' internal/<module> | grep -i <слово>`.

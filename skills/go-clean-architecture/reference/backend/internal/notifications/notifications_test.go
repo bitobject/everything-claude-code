@@ -56,6 +56,8 @@ func TestWorkCancelsWhenTheLeadIsGone(t *testing.T) {
 	}
 }
 
+// TestWorkRetriesOtherErrors: a failure that may pass (the database is away) is tried again, so the
+// operators still hear of the lead.
 func TestWorkRetriesOtherErrors(t *testing.T) {
 	boom := errors.New("connection refused")
 	w := notifications.NewWorker(nil, fakeReader{err: boom})
@@ -65,6 +67,7 @@ func TestWorkRetriesOtherErrors(t *testing.T) {
 	}
 }
 
+// TestWorkRecordsOneMessagePerLead: a job may run twice, the operators still see one message per lead.
 func TestWorkRecordsOneMessagePerLead(t *testing.T) {
 	pool := pgtest.New(t, migrations.FS)
 	lead := leads.Lead{ID: uuid.NewV7(), Topic: "Divorce", City: "Kazan", Status: "new", CreatedAt: time.Now().UTC()}

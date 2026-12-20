@@ -254,18 +254,44 @@ func (s *Store) Do(ctx context.Context, fn func(context.Context, usecase.Tx) err
 - Never read another module's tables, never share entities, never import another module's
   `entity`, `usecase`, `repository` or `delivery`.
 
+## The module's document: capability cards
+
+`backend/internal/<module>/CLAUDE.md` says what the module can do, for whom and with which
+exceptions, in the users' words; it never retells the code. The format is
+`${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`, filled in: `reference/backend/internal/leads/CLAUDE.md`
+and `reference/backend/internal/notifications/CLAUDE.md`. A project whose root `CLAUDE.md` names
+another format, or a module whose file still has an older one, keeps it until the user asks for the
+rewrite; the rules below hold there too, with that format's sections in place of the cards.
+
+- **Behavior changes → the card first, then the test, then the code, in one commit.** The user reads
+  and approves the card; the test holds it. A refactoring, a faster query or one more test of an old
+  rule changes no card.
+- **Every case of a rule lives in its test.** The comment above the test begins with its name and says
+  which rule it holds and why (`// TestLeadAssign: …`), so `grep -rhE '^// Test'` over the module
+  lists its rules. A new exception or nuance is a new test, not one more paragraph in a document.
+- **Names from the code stand only in a card's «Проверки»**: the few tests that prove it. A test that
+  is renamed takes its card along in the same commit; a rule that goes away is the user's decision.
+- **A principle every module keeps is a check, not text**: a linter rule or a test whose message
+  explains the violation, a closed list of exceptions with a reason each, and a probe, a deliberate
+  violation it must catch. A new entry in such a list is the user's decision.
+- **Names of concepts** live in `docs/architecture/glossary.md` and get there before the code. What an
+  operation answers is in the contract; columns and rights are in the migrations.
+- The file stays under 15 000 characters, so it always loads whole. Where the project's
+  `make docs-check` holds the format, a refusal names what to fix.
+
 ## Adding a feature
 
-Design the contract change first (in the plan), then merge in steps that each compile and pass
-the gate:
-1. Entity and use case: failing tests → invariants and the use case with fakes of its ports.
+Design the contract change first (in the plan), write the card of what the module will be able to do,
+then build in steps that each compile with their tests green:
+1. Entity and use case: failing tests → invariants and the use case with fakes of its ports. The
+   card lands with this step: it names tests that exist.
 2. Storage: goose migration → `queries/*.sql` → `bin/sqlc generate` → adapter, run against the
    store contract suite on PostgreSQL.
 3. Contract and delivery together: edit `api/openapi.yaml`, `go generate ./...`, implement the
    handler (the generated interface doesn't compile without it), test through `apitest.Serve`
    (every response checked against the contract). Wire in `cmd`.
 4. Web: regenerate the TS client and build the UI.
-Each step: `bin/go-arch-lint check`, then the full gate (`/ecc:verify`).
+What runs after a step and what once per plan is in the project's `.claude/rules/workflow.md`.
 
 ## Anti-patterns (reject in review)
 
@@ -281,6 +307,8 @@ Each step: `bin/go-arch-lint check`, then the full gate (`/ecc:verify`).
 - Global DB/logger, `init()` wiring, service locators, `uber/fx`, `google/wire` (archived).
 - Business `if`s in handlers or SQL; error strings matched with `strings.Contains`.
 - `panic` for control flow; ignoring errors without a comment.
+- A module document that lists use cases, tables and events again, or grows a paragraph per case of a
+  rule: that text drifts from the code, and its tests already say it.
 
 ## Sources
 

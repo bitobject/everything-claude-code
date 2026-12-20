@@ -30,7 +30,10 @@ Steps:
    `backend/internal/*/CLAUDE.md` and `.claude/ecc.json`.
 2. Rules: for each plugin rule (`workflow.md`, `go.md`, `sql.md`, `openapi.md`, `typescript.md`),
    copy it if the target file doesn't exist, otherwise compare as above. Adjust `paths:` globs if
-   the project's layout differs from `backend/`, `web/`, `api/`.
+   the project's layout differs from `backend/`, `web/`, `api/`. In an existing file the project's own
+   decisions win (an order of work the user chose, a limit, a date, the project's names): propose only
+   what the plugin's file adds, sentence by sentence, and say which of the project's lines you leave
+   alone. Where both speak of the same thing differently, ask which one holds; never leave both.
 3. Root `CLAUDE.md`: if the project has none, offer `../../examples/project-CLAUDE.md` as a starting point
    and fill the placeholders with the user (project name, modules, DSN for tests, ports). If one
    exists, show which template sections it lacks; don't rewrite it.
@@ -51,9 +54,13 @@ Steps:
      recommendation first), write the answers in, and remove the markers they settle. Questions
      the user leaves open stay in the files and go in the report; they don't block the setup.
 5. Module `CLAUDE.md`: for each module in `backend/internal/` (not `kernel`, `platform` or `gen`)
-   that has no `CLAUDE.md`, offer one from `../../examples/module-CLAUDE.md`. Fill it from the
-   module's code, `docs/architecture/` and the user's answers; keep the template's headings in
-   their order; move the module's terms out of `docs/architecture/glossary.md` into it. Tell the
+   that has no `CLAUDE.md`, offer one from `../../examples/module-CLAUDE.md`: capability cards. Write
+   what the module can do, for whom and with which exceptions, from its behavior, the tests that hold
+   it and the user's answers, and name those tests in each card; don't retell its code, tables or
+   events. The names of its concepts stay in `docs/architecture/glossary.md`. The user reads every
+   card before it is saved: it is their description of the product. A module whose `CLAUDE.md`
+   already exists keeps its format: say that the template has changed, offer the rewrite as a piece of
+   work of its own, and name the format and the sample module in the root `CLAUDE.md`. Tell the
    user how it loads: not at launch from the repository root, but the first time Claude or a
    subagent reads, writes or edits a file under that module's directory. A module designed later
    gets its file from the `architect` agent.
@@ -62,6 +69,11 @@ Steps:
    targets, `tools/tools.lock`, `scripts/` (installing and checking the pinned tools) and the
    `.gitignore` line for `backend/bin/` from `../go-clean-architecture/reference/`. Before copying
    `tools.lock`, check for newer releases under its 14-day policy.
+   If the repository has `.githooks/pre-commit`, it is off until a person runs
+   `git config core.hooksPath .githooks` once per clone: the guards refuse this command to every
+   session, so give it to the user to run. If it has none, say that nothing checks the principles
+   before a commit (the plugin ships no such target or hook) and offer to plan one: a
+   `make principles` with what no commit may break, run on what is staged.
 7. Marker: write `<repo root>/.claude/ecc.json` as
    `{"plugin": "ecc", "version": "<version from ../../.claude-plugin/plugin.json>"}`, whatever the
    target; if it exists, update only `version`. Every hook of the plugin acts only in a repository

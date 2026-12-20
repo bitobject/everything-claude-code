@@ -70,21 +70,37 @@ preloaded for the contract; load others with the Skill tool when the change need
    - **Consistency across halves**: the web uses the generated client and types, never
      hand-written copies of API shapes; error codes handled on the web match those the backend
      emits.
-   - **Module boundaries**: read the `CLAUDE.md` of each backend module the change touches
-     (`backend/internal/<module>/CLAUDE.md`). The change calls other modules only as its "Depends
-     on" lists, only through their `contract`, never inside `Do`/`Update`, and keeps its
-     "Invariants". When it changes a module's public API, events, data (tables, personal data) or
-     dependencies, that `CLAUDE.md` changes in the same change, and so does
-     `docs/architecture/context-map.md` for a new or removed dependency between modules.
+   - **Module boundaries**: the change calls other modules only where the module's `CLAUDE.md`
+     (`backend/internal/<module>/CLAUDE.md`) says it depends on them, only through their `contract`,
+     never inside `Do`/`Update`. A new or removed dependency between modules changes that file and
+     `docs/architecture/context-map.md` in the same change.
+   - **The module's document** (the format: the project's root `CLAUDE.md`; by default capability
+     cards, `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`). Read the card of each function the
+     change touches and the comments of the tests it names. Then:
+     - what a person can do, an exception, a limit or a nuance changed and the card didn't, or the
+       card promises what the code doesn't do → HIGH: the user reads the card, not the code;
+     - a rule with no test, or a rule that went away without the plan saying so → HIGH;
+     - the document retells code (use cases, tables, events, answers of operations, a paragraph per
+       case of a rule) → MEDIUM: the text moves into the comment of the test that holds it;
+     - a refactoring that changed a card → MEDIUM: either some behavior did change, and the plan
+       should say so, or the card gets its old text back.
+   - **The checks themselves.** List in the report, as `Checks changed:`, every change to what the
+     project is checked with: linter, architecture and contract rules, `Makefile`, hooks, CI,
+     `internal/archtest` and the other tests that hold a principle for every module, their closed
+     lists of exceptions and their probes, `//nolint`, `eslint-disable`. `none` when there is none;
+     on a plan's last step, look over the plan's whole range. A new exception, a looser rule or a
+     removed probe that the user hasn't decided (the plan's "Decisions", an accepted ADR) → HIGH: it
+     blocks, whatever the reason beside it says. With such a decision it stays in the list, so that
+     the user sees it again.
    - **Decisions**: a hard-to-reverse choice (a new dependency or piece of infrastructure, a new
      relationship between modules, data ownership, the shape of an event or of the public
      contract) without an ADR in `docs/adr/` → finding. An accepted ADR that was rewritten instead
      of superseded → finding.
    - **Change hygiene**: one concern per change; no unrelated refactors; no secrets, `.env`
-     files, dumps or real personal data; no weakened checks (skipped tests, loosened lint,
-     `//nolint` without a reason, `--no-verify`).
-   - **Docs**: behavior changes reflected in `docs/` / `CLAUDE.md` when they change how people
-     work.
+     files, dumps or real personal data; no skipped tests, no `--no-verify`.
+   - **Docs**: `docs/` and the root `CLAUDE.md` follow a change of how people work (commands,
+     configuration, the order of work); a new concept has its name in
+     `docs/architecture/glossary.md`.
 5. The team is not yours to choose: `ecc-review-route` named it, and the caller ran it. When the
    change needs a reviewer the caller didn't run, for a reason its paths don't show (personal data
    or money in a file outside the security paths, SQL built in Go), add one line
@@ -98,6 +114,8 @@ preloaded for the contract; load others with the Skill tool when the change need
 Checks: VERIFIED (full) 2026-12-09T10:42:07+0300 tree 3f9c2a1b7d0e
 Plan: docs/plans/assign-lead.md, step 3 — AC1 met (TestAssignLead/new_lead); AC2 not tested (HIGH)
 Contract: <compatible | BREAKING: …>
+Checks changed: backend/internal/api/roles.go:41 — exportLeads joins the operations open to every
+  member: decided (plan, D2)
 Findings (cross-cutting):
 - [HIGH] api/openapi.yaml:120 — `contact` (a phone or an email) added as a query parameter of
   GET /v1/leads: personal data ends up in access logs and browser history. Move it to a POST body.
@@ -111,5 +129,6 @@ Verdict: BLOCK | APPROVE WITH NITS | APPROVE
 ```
 
 Every finding has a file:line, the concrete failure it causes, and a fix. No speculation:
-open the code and prove it. Without a plan, the "Plan:" line says "none" and why. A
+open the code and prove it. Without a plan, the "Plan:" line says "none" and why. The
+`Checks changed:` line is always there, with `none` when no check changed. A
 `Missing specialist:` line only when one is missing.

@@ -63,6 +63,9 @@ version in `web/node_modules/next/dist/docs/`, not memory. Done means `pnpm chec
 - `/account` (clients), `/cabinet` (lawyers), `/admin` (staff): rendered at request time, nothing personal cached or
   prerendered, `noindex` from the `(private)` layout, no analytics.
 - `proxy.ts` only redirects a request without the session cookie to `/login?next=…`; Go authorizes every call by role.
+- Next keeps a page left by navigation in a hidden `<Activity>`: give `onSuccess`/`onError` to `useMutation`, never
+  to `mutate()`, whose callbacks are dropped while the page is hidden; reset an open question or a "saved" note in a
+  `useLayoutEffect` cleanup of the component that opens it, or it is still there when the person comes back.
 - Login is Go's: login screens call Go same-origin under `/api`; OAuth redirects and email links point to Go, never to
   a Next page.
 

@@ -7,9 +7,9 @@ Workflow and task: $ARGUMENTS
 
 | Workflow | Agents in order |
 |---|---|
-| feature | architect (if boundaries change) → planner → *user confirms* → tdd-guide → go-reviewer / typescript-reviewer → security-reviewer (if auth, money, personal data) |
-| bugfix | Explore (find the cause) → tdd-guide (failing test that reproduces it, then the fix) → go-reviewer / typescript-reviewer |
-| refactor | architect → planner → *user confirms* → refactor-cleaner → go-reviewer / typescript-reviewer |
+| feature | architect (if boundaries change) → planner (steps with their `Card:` lines) → *user confirms* → tdd-guide, one step per commit → after the last step, once: /ecc:verify → /ecc:code-review → fixes → /ecc:verify |
+| bugfix | Explore (find the cause) → tdd-guide (failing test that reproduces it, then the fix) → /ecc:verify → /ecc:code-review |
+| refactor | architect → planner → *user confirms* → refactor-cleaner (no card changes) → after the last step, once: /ecc:verify → /ecc:code-review |
 | security | security-reviewer → go-reviewer / typescript-reviewer → architect (if the fix is structural) |
 | release | code-reviewer (whole diff since last tag) → security-reviewer → database-reviewer (migrations) → seo-specialist (public pages) → /ecc:verify pre-pr |
 

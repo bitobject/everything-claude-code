@@ -10,6 +10,11 @@ step it implements); otherwise an approved plan whose steps name the changed fil
 one could apply, ask which with AskUserQuestion. A small change in one module may have no plan;
 say so.
 
+When: the project's `.claude/rules/workflow.md` decides. By default a plan is reviewed once, after its
+last step, by the full team and over its whole diff. A single step gets no review of its own, even one
+marked `Review: full — <reason>`: the mark and its reason go into the briefs of that one review. A
+change without a plan is reviewed when it is finished.
+
 For a PR, the review needs the PR's tree: the ledger, the route, the reviewers' reads and probes
 see the working tree. When `git rev-parse HEAD` is not
 `gh pr view <number> --json headRefOid -q .headRefOid`, check the PR out first
@@ -49,6 +54,8 @@ switch back to the branch you were on. Then steps 1-5 work as written.
 4. Merge the reports into one list by severity, deduplicated, each finding with file:line, the
    concrete failure, the fix and its `Guard:`. Start with the plan check (each criterion: met, with
    the test that proves it; not met; or not part of this change). Then:
+   - `Checks changed:` from `code-reviewer`: quoted in full, also when it is `none`. A new exception or
+     a looser check the user hasn't decided is a question for them, not something to wave through;
    - `Later: step <n>`: one line added to the text of step n in the plan;
    - `Later: stage <stage>`: one line where the project's `CLAUDE.md` says (a line that names a
      plan rather than a stage goes into that plan);

@@ -148,8 +148,8 @@ Next.js servers, so `ClientIP` finds the same client. Nothing else interprets `X
 
 ## Personal data
 
-- Collect the minimum; know where each field lives (module, table, column; the module's
-  `CLAUDE.md` lists them) and who may read it.
+- Collect the minimum. The module's `CLAUDE.md` says in words what it keeps about a person, for how
+  long, who may see it and what erases it; the columns are in its migrations.
 - Store and process personal data of Russian users in Russia; no foreign SaaS (analytics, error
   trackers, LLM APIs, CDNs with logs) receives it without a legal basis and consent.
 - Keep it out of logs, traces, metric labels, error messages, URLs, analytics events, job args,

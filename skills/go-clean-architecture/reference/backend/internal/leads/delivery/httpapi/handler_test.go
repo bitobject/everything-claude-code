@@ -160,6 +160,8 @@ func TestInvalidRequestsNeverEchoInput(t *testing.T) {
 	}
 }
 
+// TestSecuredOperationsNeedTheSessionCookie: only the form is public. Reading a lead needs a session,
+// so a guessed or leaked link shows nothing to a stranger.
 func TestSecuredOperationsNeedTheSessionCookie(t *testing.T) {
 	store := usecasetest.NewStore()
 	server := newServer(store)

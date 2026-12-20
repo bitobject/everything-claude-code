@@ -34,6 +34,8 @@ func newWorker(store *usecasetest.Store) *worker.PurgeIdempotencyKeys {
 	return worker.NewPurgeIdempotencyKeys(usecase.NewPurgeIdempotencyKeys(store, clock))
 }
 
+// TestPurgeDeletesKeysOlderThanTheTTL: a key is forgotten after 24 hours and not a moment earlier: it
+// holds a trace of the phone, and a younger one still protects from a repeated form.
 func TestPurgeDeletesKeysOlderThanTheTTL(t *testing.T) {
 	store := usecasetest.NewStore()
 	claimAt := func(key string, at time.Time) {

@@ -7,10 +7,10 @@ Code is in English; users and the business speak Russian. Each concept has one n
 Go identifiers, SQL, the OpenAPI contract, the web code and the plans. Two names for one concept,
 or one name for two concepts inside a module, is a bug in this glossary.
 
-When a module is created, its section moves into `backend/internal/<module>/CLAUDE.md` under
-"Glossary" and is replaced here by a link. From then on the module's `CLAUDE.md` is the only
-source, and Claude Code loads it whenever Claude works in that module. Terms that mean different
-things in two modules are listed in `context-map.md`.
+This file is the only place for these names, before and after a module exists: a new concept gets
+its row here before its code. The module's `CLAUDE.md` links here and doesn't repeat them; it keeps
+only what is easy to confuse. Terms that mean different things in two modules are listed in
+`context-map.md`.
 
 ## leads
 

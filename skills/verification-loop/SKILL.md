@@ -8,6 +8,21 @@ description: The quality gate for this stack — what to run, in which order, fo
 "Done" means the gate passed on the real code, and the report shows the real output.
 If the project has `make check` / `pnpm check`, those are the gate — run them, not a subset.
 
+## What runs when
+
+The project's `.claude/rules/workflow.md` decides; the plugin's copy of that rule says:
+
+| When | What | Who runs it |
+|---|---|---|
+| a step of a plan | the red and green runs of the tests of the packages it changed; the commit message has a `NOT VERIFIED:` line | the implementing agent |
+| every commit | `make principles` through `.githooks/pre-commit`, on what is staged: what no commit may break (layers, module borders, rights and isolation, contract rules, linters, the format of the module documents, and the probes those checks must catch); a commit of documents or `web/` only gets `make docs-check` | git; nobody runs it by hand first |
+| after the plan's last step, at the end of a change without a plan, before a push | the whole gate, `ecc-verify full`, over the combined diff; then the review, one fix round and the gate again | the lead |
+
+A project without `make principles` has no check at the commit: say so instead of assuming it. One
+that has `.githooks/pre-commit` needs it switched on once per clone, by the user
+(`git config core.hooksPath .githooks`): until then commits go unchecked, and the session's first
+message says it.
+
 Run it with the plugin's script. It runs the Backend list below (through `make check`), the web
 `pnpm check` (and `build` in `pre-pr`) and the file hygiene, and prints one report; the e2e run,
 the security scans and the review of the diff stay with you:
@@ -30,7 +45,7 @@ the ledger.
 | Mode | When | Runs |
 |---|---|---|
 | `quick` | while iterating | build + vet/typecheck + the tests of the packages you touched |
-| `full` (default) | before saying "done" | everything below for every half of the repository |
+| `full` (default) | after a plan's last step, after its fix round, at the end of a change without a plan | everything below for every half of the repository |
 | `pre-pr` | before a PR | `make ci` and the web build; then, by hand, the security scans and a review of the diff |
 | `status` | before a review, or to see the state | no check: reads the ledger — `VERIFIED` when the last `full` or `pre-pr` pass ran on this tree, else `NOT VERIFIED: <reason>` |
 
@@ -115,5 +130,6 @@ outcomes:
   `NOT VERIFIED:` line too.
 
 Don't round "2 lint warnings" to "lint OK", and never make a check pass by weakening it (skips,
-`//nolint` without a reason, loosened config, deleted tests). If a check itself looks wrong, stop and
-ask.
+`//nolint` without a reason, loosened config, deleted tests, one more entry in a closed list of
+exceptions, a removed probe). If a check itself looks wrong, or the code needs an exception, stop and
+ask: that is the user's decision.

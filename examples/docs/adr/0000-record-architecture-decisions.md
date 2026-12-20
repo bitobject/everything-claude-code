@@ -44,8 +44,9 @@ able to depart from the plugin's defaults on purpose.
 ### Confirmation
 
 The full review team (`code-reviewer` in it) reports a hard-to-reverse change that has no ADR: it
-reviews a step marked `Review: full — <reason>` and the last step of a plan, so a step with such a
-change gets that mark. The `architect` agent drafts the ADR together with the design.
+reviews a plan once, after its last step, and looks hardest at the steps marked
+`Review: full — <reason>`, so a step with such a change gets that mark. The `architect` agent drafts
+the ADR together with the design.
 
 ## More Information
 

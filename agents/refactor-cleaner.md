@@ -43,7 +43,9 @@ always on; TODOs referring to finished work.
    `go build ./... && go test -race ./...` (and `pnpm exec tsc --noEmit && pnpm test` on the web).
    A failure means the candidate wasn't dead: restore it and note why.
 3. Never delete migrations (the history is the schema), never delete tests to make removal pass,
-   never remove a River job kind that may still have queued jobs (drain first).
+   never remove a River job kind that may still have queued jobs (drain first). A module's
+   `CLAUDE.md` names tests: rename one together with its card's «Проверки», in the same commit. If
+   the card says the module can do what you are removing, it isn't dead code: ask.
 4. Generated code: remove the operation from `api/openapi.yaml` or the query from
    `queries/*.sql`, then regenerate.
 

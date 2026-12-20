@@ -37,6 +37,8 @@ func input(key string) usecase.CreateLeadInput {
 	return usecase.CreateLeadInput{IdempotencyKey: key, Phone: "+79991234567", Topic: " Divorce ", City: "Kazan"}
 }
 
+// TestCreateLeadStoresAndPublishes: a sent form becomes a new lead, and the other modules hear of it
+// through one event that carries nothing but the lead's ID.
 func TestCreateLeadStoresAndPublishes(t *testing.T) {
 	store := usecasetest.NewStore()
 	got, err := newCreateLead(store, usecasetest.Now).Handle(t.Context(), input("key-0123456789abcdef"))
@@ -55,6 +57,8 @@ func TestCreateLeadStoresAndPublishes(t *testing.T) {
 	}
 }
 
+// TestCreateLeadRepeatedKeyReturnsTheFirstLead: a double click or a retry after a lost answer is the
+// same request, so it gets the first lead back and nobody is told about it twice.
 func TestCreateLeadRepeatedKeyReturnsTheFirstLead(t *testing.T) {
 	store := usecasetest.NewStore()
 	uc := newCreateLead(store, usecasetest.Now)
@@ -74,6 +78,8 @@ func TestCreateLeadRepeatedKeyReturnsTheFirstLead(t *testing.T) {
 	}
 }
 
+// TestCreateLeadKeyReusedWithAnotherBody: the same key with another content is a bug of the form.
+// Returning the first lead would lose the new request without a word, so it is refused.
 func TestCreateLeadKeyReusedWithAnotherBody(t *testing.T) {
 	store := usecasetest.NewStore()
 	uc := newCreateLead(store, usecasetest.Now)
@@ -87,6 +93,9 @@ func TestCreateLeadKeyReusedWithAnotherBody(t *testing.T) {
 	}
 }
 
+// TestCreateLeadLimitPerPhone: the fourth lead from one phone within 24 hours is refused, because
+// three real requests a day are rare and more than that is spam. The limit is approximate: requests
+// of the same moment can each still see the count below it.
 func TestCreateLeadLimitPerPhone(t *testing.T) {
 	store := usecasetest.NewStore()
 	for i := range usecase.MaxLeadsPerPhone {
@@ -133,6 +142,8 @@ func TestCreateLeadWrapsStorageErrors(t *testing.T) {
 	}
 }
 
+// TestAssignLead: assigning is saved, and a second attempt is a conflict, not a silent success: the
+// person sees that the lead is already taken.
 func TestAssignLead(t *testing.T) {
 	store := usecasetest.NewStore()
 	if _, err := newCreateLead(store, usecasetest.Now).Handle(t.Context(), input("key-0123456789abcdef")); err != nil {
@@ -158,6 +169,7 @@ func TestAssignLead(t *testing.T) {
 	}
 }
 
+// TestGetLeadNotFound: an unknown ID is "not found", an answer of its own, not a failure of the server.
 func TestGetLeadNotFound(t *testing.T) {
 	_, err := usecase.NewGetLead(usecasetest.NewStore().Queries()).Handle(t.Context(), leadID)
 	if !errors.Is(err, usecase.ErrLeadNotFound) {

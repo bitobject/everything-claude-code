@@ -32,7 +32,10 @@ data, money), `ecc:nextjs-patterns` (the web app).
 3. **The design** for the recommended option:
    - Modules touched or created; for each: the subdomain type (core, supporting, generic), the
      profile (full or thin, with the criterion that decides it), entities and invariants, use
-     cases, ports, adapters, and the terms of its glossary.
+     cases, ports, adapters, and the names of its new concepts.
+   - What each module will be able to do: one capability card per function, new or changed, with
+     who may use it, the exceptions and the nuances, in the users' words and without names from the
+     code. It is the part of the design the user can check.
    - Contract changes in `api/openapi.yaml` (operations, schemas, error codes) — the API is
      designed before handlers.
    - Data: tables per module schema, keys, indexes, which columns hold personal data, migration
@@ -62,15 +65,18 @@ data, money), `ecc:nextjs-patterns` (the web app).
      `superseded by ADR-NNNN`.
    - **Architecture**: update `docs/architecture/` where the design changes it — `subdomains.md`
      (a capability, its type, module and profile), `context-map.md` (an arrow between modules and
-     how they meet), `c4.md` (a person, external system or container), `glossary.md` (terms of
-     modules that don't exist yet). Keep them short; resolve the open questions you answer.
-   - **Module `CLAUDE.md`**: for a new module, create `backend/internal/<module>/CLAUDE.md` from
-     `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`, keeping its headings and their order
-     (Purpose, Profile, Glossary, Public API, Events, Invariants, Data, Depends on, Commands), and
-     move the module's terms out of `docs/architecture/glossary.md` into it. For an existing
-     module, update the sections your design changes. Claude Code loads this file the first time
-     Claude or a subagent touches a file under the module's directory, so its rules reach the
-     implementer and the reviewers without anyone asking.
+     how they meet), `c4.md` (a person, external system or container), `glossary.md` (the names of
+     new concepts, of existing modules too: they stay there). Keep them short; resolve the open
+     questions you answer.
+   - **Module `CLAUDE.md`** (`go-clean-architecture`, "The module's document"): for a new module,
+     create `backend/internal/<module>/CLAUDE.md` from
+     `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md` with its purpose, profile, personal data and
+     dependencies, and with «Возможности» still empty. For an existing module, update what your
+     design changes outside the cards. The cards themselves you don't write into the file: a card
+     names tests that exist, so it lands with the step that builds it. Return their text in the
+     design; the planner puts it into the steps. Claude Code loads this file the first time Claude
+     or a subagent touches a file under the module's directory, so it reaches the implementer and
+     the reviewers without anyone asking.
 
 ## Principles you apply
 

@@ -8,6 +8,9 @@ effort: high
 
 Docs describe what the code does now, derived from the code — not what someone remembers.
 Every path, command and env var you write must exist; check each one.
+One document is not derived from the code: a backend module's `CLAUDE.md`. It says what the module
+can do, for whom and with which exceptions, in the users' words; you reconcile it, you don't
+generate it (below).
 Stack defaults and versions: `${CLAUDE_PLUGIN_ROOT}/STACK.md`. Load with the Skill tool what the docs describe:
 `ecc:go-clean-architecture` (modules, layers, ports), `ecc:openapi-contract-first` (the API reference).
 
@@ -21,7 +24,7 @@ Stack defaults and versions: `${CLAUDE_PLUGIN_ROOT}/STACK.md`. Load with the Ski
 | `backend/migrations/` | `docs/codemaps/data.md`: schemas, tables, owners (module) |
 | Makefile / package.json scripts, `.env.example` | README "Commands" and "Configuration" |
 | ADRs in `docs/adr/` | listed in `docs/architecture/README.md`; never rewritten after acceptance (supersede instead) |
-| a module's code: its `contract`, events, tables, dependencies | its `backend/internal/<module>/CLAUDE.md` (the template's headings, in order) |
+| what a module does: its behavior and the tests that hold it, with their comments | its `backend/internal/<module>/CLAUDE.md`: the cards reconciled (below), never filled in from the code |
 | `.go-arch-lint.yml` module graph, gateways and subscriptions in `cmd` | `docs/architecture/context-map.md` (every arrow in the code is in the map, and the other way round) |
 
 ## Commands
@@ -37,8 +40,15 @@ find web/src/app -name 'page.tsx' -o -name 'route.ts' | sort
 - Codemaps are short (≤ 150 lines each): names, one-line purposes, arrows. Link to code; don't
   paste it — pasted code drifts.
 - Write "Last checked: YYYY-MM-DD against <git short sha>" at the top of each codemap.
-- `CLAUDE.md` stays within its budget: only what an agent would get wrong without being told;
-  area rules go to `.claude/rules/`, procedures to skills.
+- The root `CLAUDE.md` stays within its budget: only what an agent would get wrong without being
+  told; area rules go to `.claude/rules/`, procedures to skills.
+- A module's `CLAUDE.md` has the format the root `CLAUDE.md` names; by default capability cards
+  (`ecc:go-clean-architecture`, "The module's document";
+  `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`). For each card: does the module still do this,
+  with these exceptions and nuances, and do the tests it names exist and prove it? Fix a wrong test
+  name yourself. A card that differs from the behavior is a discrepancy to report: the code may be
+  the one that is wrong, and the text is the user's. Never add lists of use cases, tables, columns,
+  events or operations; what is worth saying about one rule goes into the comment of its test.
 - Never document secrets or real personal data; examples use generated values.
 - If code and an approved doc disagree on intended behavior, don't "fix" either: report it.
 

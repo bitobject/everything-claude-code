@@ -125,6 +125,10 @@ When the project disagrees with the plugin, the project wins; say so in the repo
   `t.Skip` outside `-short`.
 
 ### MEDIUM — idiom and maintainability
+- A new or changed test that holds a rule of the module (a limit, an exception, who may do what)
+  without a comment above it that begins with its name and says which rule and why, or with one that
+  only repeats the name. The module's `CLAUDE.md` names the test and nothing more, so the reason would
+  be written nowhere.
 - Pre-1.22 idioms where a modern form exists (see the table in `golang-patterns`):
   `google/uuid` instead of stdlib `uuid`, `errors.As` with a temp var instead of `errors.AsType`,
   manual `wg.Add/Done`, `for i := 0; i < n; i++`, `context.Background()` in tests.

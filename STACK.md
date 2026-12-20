@@ -39,7 +39,7 @@ backend/
   cmd/rivermigrations/        dev tool: writes River's migrations as goose files after a River upgrade
   internal/
     <module>/                 a business capability with its own schema: leads, lawyers, billing, ...
-      CLAUDE.md               purpose, profile, public API, events, invariants, data, dependencies
+      CLAUDE.md               what the module can do, for whom, with which exceptions: capability cards
       contract/               the module's public API: facade interfaces, DTOs, events, errors. Stdlib + kernel
       entity/                 entities, value objects, domain rules and errors. Imports: stdlib, kernel
       usecase/                one type per use case, its ports, input/output and view structs.
@@ -74,6 +74,15 @@ backend/
   `contract` package as soon as another module calls it.
 - `/ecc:new-module` asks for the profile and why the capability is a module of its own; the
   module's `CLAUDE.md` records both.
+
+### Where a rule is written down
+
+- **A principle of every module** (layers, who may call what, isolation, masking): a check that runs
+  before each commit, explains the violation itself, keeps a closed list of exceptions with their
+  reasons, and has a probe it must catch. No document repeats it.
+- **A rule of one module**: a test, with a comment above it that says which rule and why.
+- **What the module can do**, for whom and with which exceptions: a card in its `CLAUDE.md`, in the
+  users' words, naming the tests that prove it (`go-clean-architecture`, "The module's document").
 
 ### The dependency rule (enforced by tools, not by goodwill)
 

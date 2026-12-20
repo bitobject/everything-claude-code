@@ -1,58 +1,74 @@
 # leads module
 
 ## Purpose
-Captures requests for legal help from the public forms (leads) and tracks each lead until a
-lawyer takes it. A module of its own: the lead's lifecycle and the anti-spam rules change at their
-own pace, and other modules react to its events (notifications now; routing and billing later).
-Subdomain: core (`docs/architecture/subdomains.md`).
+Принимает заявки на юридическую помощь с публичных форм и ведёт каждую, пока её не возьмёт юрист.
+Отдельный модуль: у заявки своя жизнь и свои правила против спама, они меняются в своём темпе, а
+другие модули реагируют на его события.
+Профиль: full — у заявки есть состояния и несколько входов: HTTP, задание по расписанию, чтение
+другим модулем. Поддомен: основной (`docs/architecture/subdomains.md`).
 
-## Profile
-full: the lead has a lifecycle (`new` → `assigned` → `closed`) and several entry points (HTTP, a
-periodic job, the facade other modules read through).
+## Возможности
+В карточке нет имён из кода, кроме строки «Проверки». Меняется поведение — сначала меняется
+карточка, потом тест и код; новое исключение или нюанс — это новый тест.
 
-## Glossary
-- **Lead** (заявка, лид) — one request from a visitor: phone, legal topic, city; not an account.
-- **Assign** (назначить) — give a new lead to a lawyer; only from `new`.
-- **Idempotency key** (ключ идемпотентности) — the form's random key per submission; a retry with
-  it returns the first lead instead of creating another one.
+### Оставить заявку (любой посетитель)
+Человек без входа оставляет телефон, тему и город и получает принятую заявку.
+- **Исключения:** четвёртая заявка с одного телефона за 24 часа не принимается: «слишком часто,
+  повторите через час». Неверный телефон, тема или город — отказ, который называет поле, но не
+  повторяет введённое.
+- **Нюансы:** повторная отправка той же формы в течение 24 часов возвращает первую заявку, второй не
+  появляется; тот же ключ отправки с другим содержанием — отказ. Лимит приблизительный: отправки в
+  один момент могут его чуть превысить. Телефон — +7 и 10 цифр, тема — от 3 до 200 знаков, город —
+  от 2 до 100, пробелы по краям не считаются.
+- **Почему:** спам и двойное нажатие кнопки.
+- **Проверки:** `TestCreateLeadStoresAndPublishes`, `TestCreateLeadRepeatedKeyReturnsTheFirstLead`,
+  `TestCreateLeadKeyReusedWithAnotherBody`, `TestCreateLeadLimitPerPhone`, `TestParsePhone`,
+  `TestInvalidRequestsNeverEchoInput`.
 
-## Public API
-- Facade: `contract.Reader` (`contract/contract.go`), implemented by `delivery/facade`, built in
-  `cmd` — other modules read a lead by ID (the notifications worker).
-- DTOs: `contract.Lead` (no phone); error `contract.ErrLeadNotFound`.
-- What callers must know: `Status` may get new values; treat an unknown one like `new`.
+### Посмотреть заявку (вошедший)
+Тема, город, состояние и время создания одной заявки.
+- **Исключения:** неизвестная заявка — «не найдена».
+- **Нюансы:** телефона в ответе нет.
+- **Ещё не готово:** кому какая заявка видна, не решено; пока её видит любой вошедший.
+- **Проверки:** `TestGetLeadNotFound`, `TestSecuredOperationsNeedTheSessionCookie`.
 
-## Events
-- Published (`contract/contract.go`): `LeadCreated` v1 (`leads.lead_created.v1`) — in the
-  transaction that stores a new lead, not on an idempotent replay; it carries the lead ID only.
-- Consumed: none.
+### Назначить заявку юристу (вошедший)
+Новая заявка переходит к юристу.
+- **Исключения:** назначить можно только новую: назначенную и закрытую — нельзя.
+- **Нюансы:** если двое назначают одновременно, успевает один, второй увидит, что заявка уже
+  назначена.
+- **Проверки:** `TestLeadAssign`, `TestAssignLead`, `TestConcurrentAssignHasOneWinner`.
 
-## Invariants
-- A lead is valid from creation: phone `+7` and 10 digits, topic 3–200 and city 2–100 characters
-  after trimming — `entity.NewLead`, `entity.Parse*`; `TestParsePhone`, `FuzzParsePhone`,
-  `TestNewLeadRefusesZeroValues`.
-- Only a new lead can be assigned — `entity.Lead.Assign`; `TestLeadAssign`, `TestAssignLead`.
-- One Idempotency-Key, one lead, for 24 hours; the key with another body is 422 —
-  `usecase.CreateLead`; `TestCreateLeadRepeatedKeyReturnsTheFirstLead`,
-  `TestCreateLeadKeyReusedWithAnotherBody`.
-- At most 3 leads per phone in 24 hours (approximate under concurrency) — `usecase.CreateLead`;
-  `TestCreateLeadLimitPerPhone`, `TestCreateLeadRateLimited`.
-- The phone never leaves the module: not in responses, events, errors or logs (`entity.Phone`
-  masks itself) — `TestPhoneIsMaskedWhenPrinted`, `TestInvalidRequestsNeverEchoInput`.
+### Чистка ключей отправки (сама, раз в час)
+Забывает ключи отправки форм старше 24 часов: после этого повтор той же формы — новая заявка.
+- **Проверки:** `TestPurgeDeletesKeysOlderThanTheTTL`, `TestPeriodicPurgeRunsOnStart`.
 
-## Data
-- Schema `leads`; tables: `leads` — one lead; `idempotency_keys` — one key, a fingerprint of its
-  request and the lead it created.
-- Personal data: `leads.phone`; `idempotency_keys.fingerprint` (SHA-256 of phone, topic and city:
-  trying every phone number reverses it). `topic` is free text and may hold personal details.
-- Retention: `idempotency_keys` rows are deleted 24 hours after creation by the hourly job
-  `leads.purge_idempotency_keys` (`delivery/worker`). Leads: not decided yet.
+## Личные данные
+- Телефон хранится вместе с заявкой; срок хранения заявок ещё не решён. Из модуля он не выходит: его
+  нет в ответах, событиях, ошибках и журнале, при печати он закрыт — `TestPhoneIsMaskedWhenPrinted`.
+- Тема — свободный текст, в ней могут быть личные подробности.
+- Отпечаток отправки (из телефона, темы и города) живёт 24 часа: перебором номеров телефон из него
+  восстанавливается, поэтому это тоже личные данные.
 
-## Depends on
-- none: only `platform` and `kernel`. Other modules reach leads through `contract` alone.
+## Легко спутать
+- **Заявка и учётная запись:** заявка — одно обращение, её автор нигде не зарегистрирован.
+- **Ключ отправки и номер заявки:** ключ форма придумывает на одну отправку, он защищает от повтора.
+
+## Ловушки
+- Событие о новой заявке записывается в той же транзакции, что и она, а при повторе с тем же ключом
+  не появляется — `TestPublishInsertsJobsInTheTransaction`.
+- У состояния могут появиться новые значения: незнакомое другой модуль читает как «новая».
+- Поля аргументов задания только добавляются: задания, которые уже в очереди, читает новая версия —
+  `TestPurgeArgsJSON`.
+
+## Связи
+- Отдаёт через `contract`: чтение заявки по идентификатору, без телефона, и событие «заявка создана»,
+  в котором только идентификатор. Сам от других модулей не зависит.
+- Имена понятий в коде — `docs/architecture/glossary.md`, новое понятие получает имя там до кода.
+- Ответы операций — `api/openapi.yaml`; столбцы и права — миграции.
 
 ## Commands
-- Tests: `cd backend && go test -race ./internal/leads/...`.
-- `repository/postgres` tests need PostgreSQL 18 at `TEST_DATABASE_URL` (a role with CREATEDB;
-  `pgtest` gives each test its own database); without it they fail, `-short` skips them.
-- Boundaries: `cd backend && bin/go-arch-lint check`. Done: `/ecc:verify`.
+- Тесты: `cd backend && go test -race ./internal/leads/...`; тестам `repository/postgres` нужен
+  PostgreSQL 18 в `TEST_DATABASE_URL` (роль с CREATEDB, `pgtest` даёт каждому тесту свою базу): без
+  него они падают, `-short` их пропускает.
+- Правила по месту: `cd backend && grep -rhE '^// Test' internal/leads | grep -i <слово>`.

@@ -106,9 +106,10 @@ If a database is available (`TEST_DATABASE_URL`), check plans on realistic data 
   (`real`, `double precision`) or the `money` type.
 - Enum-like columns: `text` + named `CHECK`, matching the entity's constants.
 - `NOT NULL` wherever the entity requires a value; nullable only when absence means something.
-- Personal data columns, and values derived from them (a hash of a phone number), are named in
-  the module's `CLAUDE.md` with their retention; a table that keeps them forever without a reason
-  → MEDIUM.
+- Personal data, and values derived from it (a hash of a phone number): the module's `CLAUDE.md` says
+  in words what is kept, for how long, who sees it and what erases it (the columns stay in the
+  migration). A new kind of data missing there, or a table that keeps it forever without a reason →
+  MEDIUM.
 - Every foreign key column is indexed. A module never references another module's tables with a
   foreign key (modules talk through use cases, not through the database).
 - Uniqueness rules the domain relies on are enforced by a unique (possibly partial) index, not

@@ -14,7 +14,9 @@ follows the `tdd-workflow` skill.
    `Status: approved`), implements only that step and its acceptance criteria, and ticks the
    step in the same change with `${CLAUDE_PLUGIN_ROOT}/bin/ecc-plan tick docs/plans/<slug>.md <n>`. Without a plan, the requirement is restated as observable
    behaviors mapped to layers; anything non-trivial goes to `/ecc:plan` first.
-   Ambiguities are asked about, not guessed.
+   Ambiguities are asked about, not guessed. When the change alters what a module can do, the card in
+   the module's `CLAUDE.md` changes first, with the words the user approved in the plan; a
+   refactoring changes no card.
 2. **Red → green → refactor per behavior**, inside out:
    - `entity`: table-driven test of the rule → implement the rule.
    - `usecase`: test the use case on the fake store (`usecasetest.Store`, fixed clock and IDs) →
@@ -29,8 +31,11 @@ follows the `tdd-workflow` skill.
    - web: Vitest + Testing Library for components and forms; journeys through Playwright
      (`/ecc:e2e`).
    Every red run is shown and must fail for the intended reason.
-3. **Finish**: `go test -race ./...` with `TEST_DATABASE_URL` set when storage, workers or wiring
-   changed (and the web suite when touched), then the quality gate (`/ecc:verify`).
+3. **Finish**: the tests of the changed packages with `-race`, and with `TEST_DATABASE_URL` set when
+   storage, workers or wiring changed (and the web tests when touched). The quality gate
+   (`/ecc:verify`) runs where the project's `.claude/rules/workflow.md` puts it: by default once per
+   plan, after its last step, and at the end of a change without a plan. Until then the report and
+   the commit message have a line that starts with `NOT VERIFIED:`.
 
 ## Example
 
@@ -62,6 +67,8 @@ TEST_DATABASE_URL=… go test -race ./...   ok
 
 - No production code without a failing test that requires it.
 - One behavior per test; assert outcomes, not calls; no sleeps, no shared database state.
+- A test that holds a rule of the module says above it, beginning with its name, which rule and why;
+  the card only names the test.
 - Coverage is read afterwards as a hint for missing behaviors (`/ecc:test-coverage`), never as a
   target.
 

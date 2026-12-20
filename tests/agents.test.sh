@@ -463,11 +463,22 @@ wf="$ROOT/rules/workflow.md" rd="$ROOT/README.md"
 w=$(md bullet "$wf" 'Review**')
 [[ "$w" == *'`ecc-verify status` reads the ledger; on `NOT VERIFIED` the gate runs once, before any reviewer, and reviewers never run it.'* &&
 	"$w" == *'`ecc-review-route` names the team from the changed paths and the plan step: exactly that team, never one of your own.'* &&
-	"$w" == *'A step marked `Review: full — <reason>` and the last step of a plan get the full team.'* ]]
-check "workflow rule names ecc-verify status, ecc-review-route and the full-review mark" $? "$w"
+	"$w" == *'The review runs once per plan, after its last step, with the full team over the plan'"'"'s combined diff; no review after a single step, even one marked `Review: full — <reason>`: the mark and its reason go to the team.'* ]]
+check "workflow rule names ecc-verify status and ecc-review-route; one review per plan, by the full team, which gets the marks" $? "$w"
 d=$(md bullet "$wf" 'Done**')
-[[ "$d" == *'then **Review** for anything non-trivial.'* && $(grep -c 'ecc:code-review' "$wf") == 1 && "$w" == '- **Review** (`/ecc:code-review`):'* ]]
-check "workflow rule: Done hands over to the Review item, which alone names /ecc:code-review (the old order is replaced)" $? "$d"
+[[ "$d" == *'green once per plan, after its last step, over the plan'"'"'s combined diff, and before a push; for a change without a plan, once at its end.'* &&
+	"$d" == *'After the plan'"'"'s last step: gate → **Review** → one fix round → gate → commit.'* &&
+	$(grep -c 'ecc:code-review' "$wf") == 1 && "$w" == '- **Review** (`/ecc:code-review`):'* ]]
+check "workflow rule: Done is the gate once per plan; it hands over to the Review item, which alone names /ecc:code-review" $? "$d"
+[[ "$d" == *'A step of a plan shows only the red and green runs of its packages'"'"' tests'*'is committed with a line that starts «НЕ ПРОВЕРЕНО:».'* &&
+	"$d" == *'Where the project has `.githooks/pre-commit`, the commit itself runs `make principles` on what is staged'* &&
+	"$d" == *'on a refusal fix the cause, never the check.'* &&
+	"$d" == *'A mutant pass (breaking the code on purpose to see which test notices) runs only with the user'"'"'s consent for that plan.'* ]]
+check "workflow rule: a step ends with its tests and a commit that says what wasn't checked; the commit runs the principles; mutants only by consent" $? "$d"
+# The old order, gate and review at every step, must not come back in any text an agent or a user reads.
+out=$(grep -rnE 'once per step|then the full gate|passes /ecc:verify and is reviewed|last step gets the full review|last step of a plan get the full|per step:$' \
+	"$ROOT"/{agents,commands,rules,skills,examples} "$ROOT/STACK.md" "$ROOT/README.md" --include='*.md')
+[[ -z "$out" ]]; check "no text orders the gate or the review after every step" $? "$out"
 [[ "$w" == *'A finding'"'"'s `Guard:` (a lint rule or a test) lands in the same edit as its fix; `Later: step <n>` goes into that step of the plan, `Later: stage <stage>` where the project'"'"'s `CLAUDE.md` says.'* ]]
 check "workflow rule: a finding's Guard lands in the fix's edit; Later lines go to the plan step or where CLAUDE.md says" $? "$w"
 # The Scope wording is the block's (each reviewer has it), in the rule and, translated, in the README.
@@ -507,12 +518,112 @@ m=$(md row "$ROOT/skills/verification-loop/SKILL.md" '`status`') h=$(grep -m1 '^
 	grep -qF -- '- `status` runs no check and writes nothing to the ledger:' "$ROOT/commands/verify.md"
 check "verification-loop has a status mode row; /ecc:verify takes status" $? "$m | $h"
 c=$(md section "$ROOT/examples/docs/adr/0000-record-architecture-decisions.md" '### Confirmation')
-[[ "$c" == *'The full review team (`code-reviewer` in it) reports a hard-to-reverse change that has no ADR: it reviews a step marked `Review: full — <reason>` and the last step of a plan, so a step with such a change gets that mark.'* ]]
+[[ "$c" == *'The full review team (`code-reviewer` in it) reports a hard-to-reverse change that has no ADR: it reviews a plan once, after its last step, and looks hardest at the steps marked `Review: full — <reason>`, so a step with such a change gets that mark.'* ]]
 check "ADR example: only the full review team promises the ADR check" $? "$c"
 c=$(md section "$ROOT/examples/project-CLAUDE.md" '## Workflow')
 [[ "$c" == *'`Later: stage <stage>` lines from a review go to the **Review notes** section at the end of that stage'"'"'s card'* &&
 	"$c" == *'a stage that already has a plan gets them in its plan.'* ]]
 check "project CLAUDE.md example names the place for Later: stage lines" $? "$c"
+
+# --- module documents are capability cards; principles are checks ---------------------------------
+# cards <backend dir> : what is wrong with the module documents there, a line each. The same rules as
+# the template's: who may do it, names from the code only in «Проверки», tests that exist and say above
+# them, beginning with their name, which rule they hold.
+cards() {
+	python3 -I -c '
+import glob, os, re, sys
+root, tests = sys.argv[1], {}
+for path in glob.glob(root + "/**/*_test.go", recursive=True):
+    lines = open(path, encoding="utf-8").read().split("\n")
+    for i, line in enumerate(lines):
+        m, j = re.match(r"func ((?:Test|Fuzz)\w+)\(", line), i
+        while m and j and lines[j - 1].startswith("//"):
+            j -= 1
+        if m:
+            tests[m.group(1)] = tests.get(m.group(1), False) or lines[j].startswith("// " + m.group(1))
+docs = sorted(glob.glob(root + "/internal/*/CLAUDE.md"))
+if not docs:
+    print("no module documents under " + root)
+for path in docs:
+    mod, text = os.path.basename(os.path.dirname(path)), open(path, encoding="utf-8").read()
+    if len(text) > 15000:
+        print(mod + ": over 15 000 characters")
+    for head in re.findall(r"^## (Glossary|Public API|Events|Invariants|Data|Depends on)$", text, re.M):
+        print(mod + ": the old section " + head)
+    m = re.search(r"^## Возможности\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    found = re.split(r"^### ", m.group(1), flags=re.M)[1:] if m else []
+    if not found:
+        print(mod + ": no cards under «Возможности»")
+    for card in found:
+        title, _, body = card.partition("\n")
+        prose, _, checks = body.partition("- **Проверки:**")
+        named = re.findall(r"`(\w+)`", checks)
+        if not re.search(r" \(.+\)$", title):
+            print(mod + ": «" + title + "» does not say who")
+        if "`" in title + prose:
+            print(mod + ": «" + title + "» has a name from the code outside «Проверки»")
+        if not named:
+            print(mod + ": «" + title + "» names no test")
+        for t in named:
+            if t not in tests:
+                print(mod + ": no test " + t)
+            elif not tests[t]:
+                print(mod + ": " + t + " has no comment that begins with its name")' "$1"
+}
+REFB="$ROOT/skills/go-clean-architecture/reference/backend"
+out=$(cards "$REFB"); [[ -z "$out" ]]
+check "the reference modules' documents are cards: who, no names from the code outside «Проверки», tests that exist and say what they hold" $? "$out"
+# The check itself must bite: one document with every mistake.
+B=$(mktemp -d) && mkdir -p "$B/internal/bad"
+printf 'package bad\n\nfunc TestSilent(t *testing.T) {}\n' >"$B/internal/bad/bad_test.go"
+printf '# bad module\n\n## Invariants\n\n## Возможности\n\n### Без роли\nЗовёт `Handle`.\n- **Проверки:** `TestGone`, `TestSilent`.\n\n### Без теста (все)\nНичего.\n\n## Личные данные\n' >"$B/internal/bad/CLAUDE.md"
+out=$(cards "$B") && rm -r "$B"
+[[ "$out" == *'old section Invariants'* && "$out" == *'does not say who'* && "$out" == *'outside «Проверки»'* &&
+	"$out" == *'no test TestGone'* && "$out" == *'TestSilent has no comment'* && "$out" == *'names no test'* && $(wc -l <<<"$out") == 6 ]]
+check "the check of the cards finds each of six mistakes" $? "$out"
+tpl="$ROOT/examples/module-CLAUDE.md"
+missing=$(for s in '## Purpose' '## Возможности' '## Личные данные' '## Легко спутать' '## Ловушки' '## Связи' '## Commands'; do
+	grep -qxF "$s" "$tpl" || echo "no '$s'"
+done
+grep -nE '^## (Glossary|Public API|Events|Invariants|Data|Depends on|Profile)$' "$tpl"
+for i in Исключения Нюансы 'Ещё не готово' Почему Проверки; do grep -qF -- "- **$i:**" "$tpl" || echo "no item $i"; done)
+[[ -z "$missing" ]]; check "the module template is the card format, without the old sections" $? "$missing"
+# One description of the format, in the skill; the others point at it by its heading.
+grep -qxF "## The module's document: capability cards" "$ROOT/skills/go-clean-architecture/SKILL.md"
+check "go-clean-architecture describes the module's document" $?
+missing=$(for f in agents/{architect,planner,tdd-guide,doc-updater}.md skills/tdd-workflow/SKILL.md rules/workflow.md STACK.md; do
+	[[ "$(tr -s '[:space:]' ' ' <"$ROOT/$f")" == *"\"The module's document\""* ]] || echo "$f"
+done)
+[[ -z "$missing" ]]; check "whoever writes or plans a card points at that section" $? "$(tr '\n' ' ' <<<"$missing")"
+out=$(for f in "$ROOT"/agents/*.md "$ROOT"/commands/*.md "$ROOT"/skills/*/SKILL.md "$ROOT"/rules/*.md "$ROOT/STACK.md" "$ROOT"/examples/*.md "$ROOT"/examples/docs/architecture/*.md; do
+	tr -s '[:space:]' ' ' <"$f" | grep -oiE "glossary(, |\.md. into it| moves?| section moves)(public API|)|moves? (the module's|its) terms|its terms move|terms move to|the template's headings?|its headings and their order|same headings in every module|its \"Invariants\"|invariants, data" | sed "s|^|${f#"$ROOT"/}: |"
+done)
+[[ -z "$out" ]]; check "no text asks for the old module document (its own glossary, public API, invariants, data)" $? "$out"
+# The card is approved with the plan, lands before the test, and the review reads it.
+pl=$(tr -s '[:space:]' ' ' <"$ROOT/agents/planner.md") pt="$ROOT/examples/docs/plans/TEMPLATE.md"
+[[ "$pl" == *'`Card: «<capability> (<who>)» — <new, or what changes>`'* && "$pl" == *'They approve it with the plan, before any code'* ]] &&
+	grep -qE '^  Card: «.+»' "$ROOT/agents/planner.md" && grep -qE '^  Card: «.+» — ' "$pt" &&
+	[[ "$(step "$ROOT/commands/plan.md" 4)" == *'Show every `Card:` line in full'*'before the code'* ]]
+check "planner, plan template and /ecc:plan: a step names the card it changes, and the user approves its words before the code" $?
+[[ "$(step "$ROOT/agents/tdd-guide.md" 3)" == *'put it into the module'"'"'s `CLAUDE.md` before the first test'* ]]
+check "tdd-guide: the card comes before the first test" $? "$(step "$ROOT/agents/tdd-guide.md" 3)"
+s=$(step "$ROOT/agents/code-reviewer.md" 4)
+[[ "$s" == *'changed and the card didn'"'"'t, or the card promises what the code doesn'"'"'t do → HIGH'* &&
+	"$s" == *'A new exception, a looser rule or a removed probe that the user hasn'"'"'t decided (the plan'"'"'s "Decisions", an accepted ADR) → HIGH: it blocks'* ]] &&
+	grep -qE '^Checks changed: ' "$ROOT/agents/code-reviewer.md" &&
+	[[ "$(step "$ROOT/commands/code-review.md" 4)" == *'- `Checks changed:` from `code-reviewer`: quoted in full'* ]]
+check "code-reviewer: the card against the behavior; every change of a check is listed, a new exception without the user's decision blocks" $? "$s"
+s=$(step "$ROOT/commands/learn.md" 2)
+[[ "$s" == *'a closed list of exceptions with a reason each, and a probe'*'Then no document repeats it.'* && "$s" == *'a test whose comment says which rule and why'* ]]
+check "/ecc:learn: a principle becomes a check, a module's rule a test and its card" $? "$s"
+s5=$(step "$ROOT/skills/setup-project/SKILL.md" 5) s6=$(step "$ROOT/skills/setup-project/SKILL.md" 6)
+[[ "$(step "$ROOT/skills/setup-project/SKILL.md" 2)" == *'the project'"'"'s own decisions win'* && "$s5" == *'stay in `docs/architecture/glossary.md`'* &&
+	"$s5" == *'already exists keeps its format'* && "$s6" == *'`git config core.hooksPath .githooks`'*'the guards refuse this command to every session'* ]]
+check "setup-project: the project's decisions stay, the glossary stays common, an old document waits for the user, the commit hook is theirs to switch on" $? "$s5 | $s6"
+r=$(md row "$rd" '`doctor.sh`') c=$(md section "$rd" '## Документы модулей и принципы')
+[[ "$r" == *'git не запускает `.githooks/pre-commit`'* && "$c" == *'строка `Card:` шага'* && "$c" == *'`Checks changed:`'* &&
+	"$c" == *'новое исключение решаете вы'* && "$c" == *'Сами проверки плагин не ставит'* ]]
+check "README: the commit hook in the doctor row; a section on module documents and principles" $? "$r | $c"
 
 echo "--- $pass passed, $fail failed"
 [[ $fail == 0 ]]
