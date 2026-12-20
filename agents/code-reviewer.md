@@ -74,14 +74,14 @@ preloaded for the contract; load others with the Skill tool when the change need
      (`backend/internal/<module>/CLAUDE.md`) says it depends on them, only through their `contract`,
      never inside `Do`/`Update`. A new or removed dependency between modules changes that file and
      `docs/architecture/context-map.md` in the same change.
-   - **The module's document** (the format: the project's root `CLAUDE.md`; by default capability
-     cards, `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`). Read the card of each function the
-     change touches and the comments of the tests it names. Then:
+   - **The module's document** (capability cards, `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`).
+     Read the card of each function the change touches and the comments of the tests it names. Then:
      - what a person can do, an exception, a limit or a nuance changed and the card didn't, or the
        card promises what the code doesn't do → HIGH: the user reads the card, not the code;
      - a rule with no test, or a rule that went away without the plan saying so → HIGH;
      - the document retells code (use cases, tables, events, answers of operations, a paragraph per
-       case of a rule) → MEDIUM: the text moves into the comment of the test that holds it;
+       case of a rule), or the change adds to such sections of a document that isn't cards yet →
+       MEDIUM: the text moves into the comment of the test that holds it, the behavior into a card;
      - a refactoring that changed a card → MEDIUM: either some behavior did change, and the plan
        should say so, or the card gets its old text back.
    - **The checks themselves.** List in the report, as `Checks changed:`, every change to what the

@@ -33,8 +33,9 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
    `Card:` line, in the users' words (`go-clean-architecture`, "The module's document"). The behavior
    changes and the step has no such line: stop and ask, the user approves that text; in an older
    plan that has no `Card:` lines at all, take the words from the acceptance criteria and quote the
-   card in the report. A refactoring, or one more test of an old rule, changes no card. The tests it
-   names in «Проверки» go in as they appear; everything lands in the step's one commit.
+   card in the report. A file without «Возможности» gets that section: nothing is added to its old
+   lists. A refactoring, or one more test of an old rule, changes no card. The tests it names in
+   «Проверки» go in as they appear; everything lands in the step's one commit.
    Then, for each behavior, the lowest layer that can show it:
    rule → `entity`; orchestration, permissions, transactions, events → `usecase`;
    SQL, constraints, locking → `repository/postgres`; status codes, problem bodies, the contract →

@@ -18,8 +18,7 @@ Capture: $ARGUMENTS (if empty: review this session for corrections and non-obvio
    3. **One backend module** → a rule of its behavior: a test whose comment says which rule and why,
       and, when a person notices it (an exception, a limit, a nuance), a few words in the card of
       that function in `backend/internal/<module>/CLAUDE.md`. Something easy to break for lack of
-      knowing it (a lock order, a thing that can't be added) → that file's «Ловушки». In a module
-      whose document has another format, its section for rules.
+      knowing it (a lock order, a thing that can't be added) → that file's «Ловушки».
    4. **Multi-step procedure** → `.claude/skills/<name>/SKILL.md` in the project.
    5. **Short and applies everywhere** → one line in the project's `CLAUDE.md` Conventions,
       in the form "rule — why".

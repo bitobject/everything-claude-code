@@ -591,6 +591,16 @@ for i in Исключения Нюансы 'Ещё не готово' Почем
 # One description of the format, in the skill; the others point at it by its heading.
 grep -qxF "## The module's document: capability cards" "$ROOT/skills/go-clean-architecture/SKILL.md"
 check "go-clean-architecture describes the module's document" $?
+# Cards are the only format, in every project (the user's decision, 2026-12-20): a file that is still
+# a list gets a card for what is new, and the user is offered the rewrite of the rest.
+s=$(md section "$ROOT/skills/go-clean-architecture/SKILL.md" "## The module's document: capability cards")
+[[ "$s" == *'It is the only format, in every project'* && "$s" == *'Nothing is added to its old sections'* &&
+	"$s" == *'a test with a comment for every rule that has none'* && "$s" == *'never a silent deletion'* ]]
+check "the skill: cards are the only format, and what becomes of a file that is still a list" $? "$s"
+out=$(for f in "$ROOT"/README.md "$ROOT"/STACK.md "$ROOT"/agents/*.md "$ROOT"/commands/*.md "$ROOT"/skills/*/SKILL.md "$ROOT"/rules/*.md "$ROOT"/examples/*.md; do
+	tr -s '[:space:]' ' ' <"$f" | grep -oiE "(another|an older|the project's|that) format|keeps? (its|that|the old) format|the format (the root|is the project's)|by default,? capability cards|сохраняет свой формат|какой формат назван" | sed "s|^|${f#"$ROOT"/}: |"
+done)
+[[ -z "$out" ]]; check "no text lets a project or a module keep another format" $? "$out"
 missing=$(for f in agents/{architect,planner,tdd-guide,doc-updater}.md skills/tdd-workflow/SKILL.md rules/workflow.md STACK.md; do
 	[[ "$(tr -s '[:space:]' ' ' <"$ROOT/$f")" == *"\"The module's document\""* ]] || echo "$f"
 done)
@@ -618,11 +628,11 @@ s=$(step "$ROOT/commands/learn.md" 2)
 check "/ecc:learn: a principle becomes a check, a module's rule a test and its card" $? "$s"
 s5=$(step "$ROOT/skills/setup-project/SKILL.md" 5) s6=$(step "$ROOT/skills/setup-project/SKILL.md" 6)
 [[ "$(step "$ROOT/skills/setup-project/SKILL.md" 2)" == *'the project'"'"'s own decisions win'* && "$s5" == *'stay in `docs/architecture/glossary.md`'* &&
-	"$s5" == *'already exists keeps its format'* && "$s6" == *'`git config core.hooksPath .githooks`'*'the guards refuse this command to every session'* ]]
-check "setup-project: the project's decisions stay, the glossary stays common, an old document waits for the user, the commit hook is theirs to switch on" $? "$s5 | $s6"
+	"$s5" == *'becomes cards too'*'offer the rewrite as a plan of its own'* && "$s6" == *'`git config core.hooksPath .githooks`'*'the guards refuse this command to every session'* ]]
+check "setup-project: the project's decisions stay, the glossary stays common, an old document becomes cards with the user's yes, the commit hook is theirs to switch on" $? "$s5 | $s6"
 r=$(md row "$rd" '`doctor.sh`') c=$(md section "$rd" '## Документы модулей и принципы')
 [[ "$r" == *'git не запускает `.githooks/pre-commit`'* && "$c" == *'строка `Card:` шага'* && "$c" == *'`Checks changed:`'* &&
-	"$c" == *'новое исключение решаете вы'* && "$c" == *'Сами проверки плагин не ставит'* ]]
+	"$c" == *'новое исключение решаете вы'* && "$c" == *'Другого формата нет'* && "$c" == *'Сами проверки плагин не ставит'* ]]
 check "README: the commit hook in the doctor row; a section on module documents and principles" $? "$r | $c"
 
 echo "--- $pass passed, $fail failed"

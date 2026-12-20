@@ -84,8 +84,8 @@ The level of detail expected in criteria and steps (an example, not the format):
   with the plan, before any code, and the implementer puts it into the document first. It belongs to
   the first step whose tests prove it; until a later step lets people use it, the card says so under
   «Ещё не готово», and that step takes the line out. Storage, a refactoring or a web screen for what
-  the module could already do changes no card. In a module whose document has another format, name
-  the section.
+  the module could already do changes no card. A module whose document is still a list gets the card
+  all the same; offer the rewrite of the rest as a plan of its own (the same section of the skill).
 - A check changes only as a step that says so: a new exception in a closed list, a loosened lint or
   architecture rule, a removed probe. It is a question for the user first; the answer goes under
   "Decisions".

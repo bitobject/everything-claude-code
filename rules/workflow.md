@@ -64,8 +64,8 @@ Loaded every session; keep it short. Plugin commands are namespaced `/ecc:<name>
   the users' words, approved with the plan), then the test, then the code, in one commit. A
   refactoring or one more test of an old rule changes no card. The cases of a rule and its reason are
   in the comment of the test that holds it, not in more paragraphs; a rule goes away only by the
-  user's decision. The format is the project's (its root `CLAUDE.md`); by default, capability cards
-  (the `go-clean-architecture` skill, "The module's document").
+  user's decision. Every module's document is capability cards (the `go-clean-architecture` skill,
+  "The module's document"); nothing is added to the old sections of one that is still a list.
 - **A principle of every module is a check, not text.** It explains the violation, keeps a closed
   list of exceptions with their reasons and has a probe it must catch. A new exception, a looser rule
   or a removed probe is the user's decision, and the plan's review lists every such change.

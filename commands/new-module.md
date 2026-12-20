@@ -19,12 +19,12 @@ full, `notifications` is thin); don't invent new ones.
    `docs/architecture/subdomains.md` and `context-map.md` don't say.
 
 Then:
-1. `backend/internal/<name>/CLAUDE.md` in the project's format (its root `CLAUDE.md` names the sample;
-   otherwise `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`, capability cards): purpose and the
-   boundary reason, the profile and the criterion that decided it, the card of the first function,
-   personal data in words, dependencies, commands. The card comes before the code, in the users'
-   words; show its text to the user unless the plan already has it. Names of the module's concepts go
-   into `docs/architecture/glossary.md` and stay there. No lists of use cases, tables or events.
+1. `backend/internal/<name>/CLAUDE.md` from `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`,
+   capability cards: purpose and the boundary reason, the profile and the criterion that decided it,
+   the card of the first function, personal data in words, dependencies, commands. The card comes
+   before the code, in the users' words; show its text to the user unless the plan already has it.
+   Names of the module's concepts go into `docs/architecture/glossary.md` and stay there. No lists of
+   use cases, tables or events.
 2. **Full profile** (`reference/backend/internal/leads`):
    - `entity/`: package doc stating the capability; only what the first use case needs;
    - `usecase/`: the first use case as its own type (`New<UseCase>(ports…)`, `Handle`), its ports

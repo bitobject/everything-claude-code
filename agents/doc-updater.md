@@ -42,13 +42,13 @@ find web/src/app -name 'page.tsx' -o -name 'route.ts' | sort
 - Write "Last checked: YYYY-MM-DD against <git short sha>" at the top of each codemap.
 - The root `CLAUDE.md` stays within its budget: only what an agent would get wrong without being
   told; area rules go to `.claude/rules/`, procedures to skills.
-- A module's `CLAUDE.md` has the format the root `CLAUDE.md` names; by default capability cards
-  (`ecc:go-clean-architecture`, "The module's document";
-  `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`). For each card: does the module still do this,
-  with these exceptions and nuances, and do the tests it names exist and prove it? Fix a wrong test
-  name yourself. A card that differs from the behavior is a discrepancy to report: the code may be
-  the one that is wrong, and the text is the user's. Never add lists of use cases, tables, columns,
-  events or operations; what is worth saying about one rule goes into the comment of its test.
+- A module's `CLAUDE.md` is capability cards (`ecc:go-clean-architecture`, "The module's document";
+  `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`). One that is still a list: add nothing to it and
+  report it, with the rewrite as a plan of its own. For each card: does the module still do this, with
+  these exceptions and nuances, and do the tests it names exist and prove it? Fix a wrong test name
+  yourself. A card that differs from the behavior is a discrepancy to report: the code may be the one
+  that is wrong, and the text is the user's. Never add lists of use cases, tables, columns, events or
+  operations; what is worth saying about one rule goes into the comment of its test.
 - Never document secrets or real personal data; examples use generated values.
 - If code and an approved doc disagree on intended behavior, don't "fix" either: report it.
 

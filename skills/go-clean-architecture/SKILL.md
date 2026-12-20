@@ -259,9 +259,14 @@ func (s *Store) Do(ctx context.Context, fn func(context.Context, usecase.Tx) err
 `backend/internal/<module>/CLAUDE.md` says what the module can do, for whom and with which
 exceptions, in the users' words; it never retells the code. The format is
 `${CLAUDE_PLUGIN_ROOT}/examples/module-CLAUDE.md`, filled in: `reference/backend/internal/leads/CLAUDE.md`
-and `reference/backend/internal/notifications/CLAUDE.md`. A project whose root `CLAUDE.md` names
-another format, or a module whose file still has an older one, keeps it until the user asks for the
-rewrite; the rules below hold there too, with that format's sections in place of the cards.
+and `reference/backend/internal/notifications/CLAUDE.md`. It is the only format, in every project.
+
+A file that is still a list of terms, signatures, tables and events, or has a paragraph per case of a
+rule, becomes cards too. Nothing is added to its old sections: new behavior gets its card in a
+«Возможности» section of that same file, and the old lines your change makes wrong are deleted, not
+updated. Offer the user the rewrite of the rest as a plan of its own: first a test with a comment for
+every rule that has none, then the cards, then the old sections go. A rule nobody can confirm is a
+question for the user, never a silent deletion.
 
 - **Behavior changes → the card first, then the test, then the code, in one commit.** The user reads
   and approves the card; the test holds it. A refactoring, a faster query or one more test of an old

@@ -58,12 +58,14 @@ Steps:
    what the module can do, for whom and with which exceptions, from its behavior, the tests that hold
    it and the user's answers, and name those tests in each card; don't retell its code, tables or
    events. The names of its concepts stay in `docs/architecture/glossary.md`. The user reads every
-   card before it is saved: it is their description of the product. A module whose `CLAUDE.md`
-   already exists keeps its format: say that the template has changed, offer the rewrite as a piece of
-   work of its own, and name the format and the sample module in the root `CLAUDE.md`. Tell the
-   user how it loads: not at launch from the repository root, but the first time Claude or a
-   subagent reads, writes or edits a file under that module's directory. A module designed later
-   gets its file from the `architect` agent.
+   card before it is saved: it is their description of the product. A module whose `CLAUDE.md` is
+   still a list of terms, signatures, tables or rules becomes cards too
+   (`../go-clean-architecture/SKILL.md`, "The module's document"): name these modules and offer the
+   rewrite as a plan of its own, don't do it in passing. What the root `CLAUDE.md` says about the old
+   document goes; it names one module with cards as the sample. Tell the user how the file loads: not
+   at launch from the repository root, but the first time Claude or a subagent reads, writes or edits
+   a file under that module's directory. A module designed later gets its file from the `architect`
+   agent.
 6. Suggest (don't create without approval): `backend/.golangci.yml`, `backend/.go-arch-lint.yml`
    and `backend/.squawk.toml` from `../go-clean-architecture/reference/backend/`; the `Makefile`
    targets, `tools/tools.lock`, `scripts/` (installing and checking the pinned tools) and the
