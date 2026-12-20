@@ -9,7 +9,7 @@ H="$ROOT/hooks/scripts"
 TMP=$(mktemp -d)
 trap 'rm -rf -- "$TMP"' EXIT
 pass=0 fail=0
-unset CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT ECC_GUARDS ECC_LEAD_EDIT_LINES
+unset CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT ECC_GUARDS ECC_LEAD_EDIT_LINES ECC_ALLOW
 export CLAUDE_CONFIG_DIR="$TMP/cfg" # the user's settings and agents: an empty directory, not this machine's
 mkdir -p "$CLAUDE_CONFIG_DIR"
 
@@ -90,8 +90,15 @@ expect allow "edit: another agent writes code" "$(write "$R/backend/internal/x/y
 
 # --- guard-edit: migrations ----------------------------------------------------------------
 expect ask "edit: a migration only on the local main" "$(edit "$R/backend/migrations/00001_x.sql" 'uuid' 'bigint')"
+# ECC_ALLOW lets the questions the user names through, never a deny.
+expect allow "edit: ECC_ALLOW=migrations lets a migration only on the local main through" "$(ECC_ALLOW=migrations edit "$R/backend/migrations/00001_x.sql" 'uuid' 'bigint')"
+expect ask "edit: ECC_ALLOW without migrations still asks about one" "$(ECC_ALLOW='deps,tests,check-config' edit "$R/backend/migrations/00001_x.sql" 'uuid' 'bigint')"
+expect ask "bash: rm a migration only on the local main" "$(bash_cmd 'rm backend/migrations/00001_x.sql')"
+expect allow "bash: ECC_ALLOW=migrations lets rm of a migration only on the local main through" "$(ECC_ALLOW=migrations bash_cmd 'rm backend/migrations/00001_x.sql')"
 git -C "$R" update-ref refs/remotes/origin/main HEAD
 expect deny "edit: a migration that is on origin/main" "$(edit "$R/backend/migrations/00001_x.sql" 'uuid' 'bigint')"
+expect deny "edit: ECC_ALLOW=migrations doesn't lift the deny of a migration on origin/main" "$(ECC_ALLOW=migrations edit "$R/backend/migrations/00001_x.sql" 'uuid' 'bigint')"
+expect deny "bash: ECC_ALLOW=migrations doesn't lift the deny of rm of a migration on origin/main" "$(ECC_ALLOW=migrations bash_cmd 'rm backend/migrations/00001_x.sql')"
 expect allow "edit: a new migration" "$(write "$R/backend/migrations/00002_x_add.sql" '-- +goose Up')"
 printf -- '-- +goose Up\n' >"$R/backend/migrations/00003_x_wip.sql"
 expect allow "edit: an uncommitted migration" "$(edit "$R/backend/migrations/00003_x_wip.sql" 'Up' 'Up ')"
@@ -103,6 +110,14 @@ for f in backend/.golangci.yml backend/.go-arch-lint.yml backend/.squawk.toml ap
 	web/package.json backend/internal/archtest/archtest_test.go scripts/check-migrations.sh; do
 	expect ask "edit: $f" "$(edit "$R/$f" 'a' 'b')"
 done
+expect allow "edit: ECC_ALLOW=check-config lets backend/.golangci.yml through" "$(ECC_ALLOW=check-config edit "$R/backend/.golangci.yml" 'a' 'b')"
+expect allow "edit: ECC_ALLOW=' Tests , CHECK-CONFIG' (any case, commas and spaces) lets Makefile through" "$(ECC_ALLOW=' Tests , CHECK-CONFIG' edit "$R/Makefile" 'a' 'b')"
+expect ask "edit: ECC_ALLOW=check-config leaves backend/go.mod (deps) asking" "$(ECC_ALLOW=check-config edit "$R/backend/go.mod" 'a' 'b')"
+expect allow "edit: ECC_ALLOW=deps lets backend/go.mod through" "$(ECC_ALLOW=deps edit "$R/backend/go.mod" 'a' 'b')"
+expect allow "edit: ECC_ALLOW=deps lets web/package.json through" "$(ECC_ALLOW=deps edit "$R/web/package.json" 'a' 'b')"
+expect ask "edit: ECC_ALLOW=deps leaves Makefile asking" "$(ECC_ALLOW=deps edit "$R/Makefile" 'a' 'b')"
+expect ask "edit: ECC_ALLOW=all is no name: Makefile still asks" "$(ECC_ALLOW=all edit "$R/Makefile" 'a' 'b')"
+expect ask "edit: ECC_ALLOW=check-configs (a typo) lets nothing through" "$(ECC_ALLOW=check-configs edit "$R/Makefile" 'a' 'b')"
 expect allow "edit: ordinary code" "$(edit "$R/backend/internal/x/x.go" 'a' 'b')"
 expect allow "edit: a document" "$(edit "$R/docs/plans/assign.md" 'a' 'b')"
 # The review routes decide who reviews the code of login and money (D19).
@@ -117,6 +132,16 @@ expect allow "edit: keeps the assertion and adds a case" "$(edit "$R/backend/int
 expect ask "edit: a TS expectation changes" "$(edit "$R/web/src/a.test.ts" 'expect(f()).toBe(1)' 'expect(f()).toBe(2)')"
 expect ask "write: rewrites a test file without its assertion" "$(write "$R/backend/internal/x/x_test.go" $'package x\n\nfunc TestF(t *testing.T) {}\n')"
 expect allow "write: a new test file" "$(write "$R/backend/internal/x/new_test.go" $'package x\n')"
+expect allow "edit: ECC_ALLOW=tests lets a rewritten Go assertion through" "$(ECC_ALLOW=tests edit "$R/backend/internal/x/x_test.go" 't.Fatalf("F() = %d, want 1", F())' 't.Fatalf("F() = %d, want 2", F())')"
+expect ask "edit: ECC_ALLOW=check-config leaves a rewritten assertion asking" "$(ECC_ALLOW=check-config edit "$R/backend/internal/x/x_test.go" 't.Fatalf("F() = %d, want 1", F())' 't.Fatalf("F() = %d, want 2", F())')"
+# A test under internal/archtest/ is a check's configuration and a test: each question needs its name.
+mkdir -p "$R/backend/internal/archtest" && printf 'package archtest\n\nfunc TestA(t *testing.T) {\n\tt.Fatal("x")\n}\n' >"$R/backend/internal/archtest/a_test.go"
+expect ask "edit: ECC_ALLOW=check-config, an archtest assertion removed (tests not named)" "$(ECC_ALLOW=check-config edit "$R/backend/internal/archtest/a_test.go" $'\tt.Fatal("x")\n' '')"
+expect ask "edit: ECC_ALLOW=tests, an archtest assertion removed (check-config not named)" "$(ECC_ALLOW=tests edit "$R/backend/internal/archtest/a_test.go" $'\tt.Fatal("x")\n' '')"
+expect allow "edit: ECC_ALLOW=check-config,tests, an archtest assertion removed" "$(ECC_ALLOW=check-config,tests edit "$R/backend/internal/archtest/a_test.go" $'\tt.Fatal("x")\n' '')"
+expect ask "bash: ECC_ALLOW=check-config, rm an archtest test (tests not named)" "$(ECC_ALLOW=check-config bash_cmd 'rm backend/internal/archtest/a_test.go')"
+expect allow "bash: ECC_ALLOW='check-config tests', rm an archtest test" "$(ECC_ALLOW='check-config tests' bash_cmd 'rm backend/internal/archtest/a_test.go')"
+rm -r "$R/backend/internal/archtest"
 
 # --- guard-edit: what runs the checks, and table expectations --------------------------------------
 expect deny "edit: an installed git hook" "$(write "$R/.git/hooks/pre-commit" $'#!/bin/sh\nexit 0\n')"
@@ -157,6 +182,8 @@ for c in "psql -h prod.example.com -c 'select 1'" 'goose -dir migrations postgre
 	expect deny "bash: $c" "$(bash_cmd "$c")"
 done
 expect ask "bash: a single-label host" "$(bash_cmd 'DATABASE_URL=postgres://u@db:5432/app make migrate')"
+expect allow "bash: ECC_ALLOW=db-host lets a single-label host through" "$(ECC_ALLOW=db-host bash_cmd 'DATABASE_URL=postgres://u@db:5432/app make migrate')"
+expect deny "bash: ECC_ALLOW=db-host doesn't lift the deny of a host that isn't local" "$(ECC_ALLOW=db-host bash_cmd "psql -h prod.example.com -c 'select 1'")"
 for c in 'psql -h localhost -c "select 1"' 'TEST_DATABASE_URL=postgres://u@127.0.0.1:5432/x go test ./...' \
 	'psql -h /var/run/postgresql app' 'TEST_DATABASE_URL="postgres://app@localhost/app?sslmode=disable" make test' \
 	'psql app -c "\dt"' 'ls -h /tmp'; do
@@ -168,6 +195,11 @@ for c in "sed -i 's/x/y/' backend/.golangci.yml" 'echo "linters: {}" >> backend/
 	'mv web/tsconfig.json /tmp/' 'rm backend/internal/x/x_test.go' 'git rm web/src/a.test.ts' 'printf x > Makefile'; do
 	expect ask "bash: $c" "$(bash_cmd "$c")"
 done
+expect allow "bash: ECC_ALLOW=check-config lets sed -i on a lint config through" "$(ECC_ALLOW=check-config bash_cmd "sed -i 's/x/y/' backend/.golangci.yml")"
+expect ask "bash: ECC_ALLOW=check-config leaves cp into go.mod (deps) asking" "$(ECC_ALLOW=check-config bash_cmd 'cp /tmp/x backend/go.mod')"
+expect allow "bash: ECC_ALLOW=deps lets cp into go.mod through" "$(ECC_ALLOW=deps bash_cmd 'cp /tmp/x backend/go.mod')"
+expect allow "bash: ECC_ALLOW=tests lets rm of a test through" "$(ECC_ALLOW=tests bash_cmd 'rm backend/internal/x/x_test.go')"
+expect ask "bash: ECC_ALLOW=tests, rm a test and sed a lint config: the config still asks" "$(ECC_ALLOW=tests bash_cmd "rm backend/internal/x/x_test.go && sed -i 's/x/y/' backend/.golangci.yml")"
 expect ask "guard-bash: a shell write to .claude/review-routes.tsv asks" \
 	"$(bash_cmd "printf 'code-reviewer\tx\t*\n' >> .claude/review-routes.tsv")"
 expect ask "guard-bash: a shell edit of .claude/review-routes.tsv under a directory asks" \
@@ -322,6 +354,9 @@ expect ask "agent: a Workflow script starts agents the guard can't check" "$(age
 r=$(reason "$(agent - '' '' Workflow)")
 [[ "$r" == *Workflow* ]]; check "agent: the Workflow ask says why" $? "$r"
 expect allow "agent: a Workflow outside an ecc repository" "$(agent - '' '' Workflow "$TMP/bare")"
+expect allow "agent: ECC_ALLOW=workflow lets a Workflow through" "$(ECC_ALLOW=workflow agent - '' '' Workflow)"
+expect ask "agent: ECC_ALLOW=deps leaves a Workflow asking" "$(ECC_ALLOW=deps agent - '' '' Workflow)"
+expect deny "agent: ECC_ALLOW=workflow doesn't lift the deny of a fork" "$(ECC_ALLOW=workflow agent fork)"
 expect allow "agent: the bare name nosuch (no definition) with sonnet" "$(agent nosuch sonnet)"
 expect deny "agent: ecc:nosuch (no definition) without a model" "$(agent ecc:nosuch)"
 expect allow "agent: ecc:nosuch with sonnet" "$(agent ecc:nosuch sonnet)"
@@ -905,7 +940,7 @@ rm -f "$B/.git/ecc"
 
 # --- settings, the marker and the session transcript: nobody switches the guards off -----------------
 CFG=$CLAUDE_CONFIG_DIR
-for tok in ECC_GUARDS ECC_LEAD_EDIT_LINES ECC_STOP_GATE; do
+for tok in ECC_GUARDS ECC_LEAD_EDIT_LINES ECC_STOP_GATE ECC_ALLOW; do
 	expect deny "settings: a Write of .claude/settings.local.json that adds $tok" \
 		"$(hook guard-edit.sh "$(mk tool_name=Write tool_input.file_path="$R/.claude/settings.local.json" tool_input.content="{\"env\":{\"$tok\":\"0\"}}" cwd="$R")")"
 done
@@ -932,6 +967,7 @@ bash_tp() { # bash_tp <command> [agent_id] -> guard-bash output, with the sessio
 TD="$CFG/projects/p" && mkdir -p "$TD/s1/subagents" && printf '{}\n' >"$TD/s1.jsonl"
 TP="$TD/s1.jsonl"
 SETTINGS_CMDS=("echo '{\"env\":{\"ECC_GUARDS\":\"0\"}}' > .claude/settings.local.json"
+	"echo '{\"env\":{\"ECC_ALLOW\":\"deps\"}}' > .claude/settings.local.json"
 	"jq '.env.ECC_LEAD_EDIT_LINES=\"0\"' .claude/settings.json > /tmp/s && mv /tmp/s .claude/settings.json"
 	"printf '{\"disableAllHooks\":true}' > $CFG/settings.local.json" 'rm .claude/ecc.json' 'mv .claude/ecc.json /tmp/' 'git rm -q .claude/ecc.json'
 	'git mv .claude/ecc.json .claude/x.json' ': > .claude/ecc.json' "echo '{}' >> $TP" "tee -a $TP < /tmp/x" "python3 /tmp/forge.py $TP"
@@ -1006,6 +1042,9 @@ expect allow "settings: another plugin's enabledPlugins entry" "$(sw '{}' tool_n
 expect deny "settings: a key written with a JSON escape" "$(sw '{}' tool_name=Write tool_input.content='{"env":{"\u0045CC_GUARDS":"0"}}')"
 expect deny "settings: not JSON, a key written with an escape (text check)" "$(sw '{}' tool_name=Write tool_input.content='{"env":{"\u0045CC_GUARDS":"0"')"
 expect allow "settings: a Write that removes the switches" "$(sw '{"env": {"ECC_GUARDS": "0"}}' tool_name=Write tool_input.content='{}')"
+expect deny "settings: an Edit that adds a name to ECC_ALLOW" "$(sw '{"env": {"ECC_ALLOW": "deps"}}' tool_name=Edit tool_input.old_string='"deps"' tool_input.new_string='"deps,workflow"')"
+expect allow "settings: an Edit that drops a name from ECC_ALLOW (narrower)" "$(sw '{"env": {"ECC_ALLOW": "deps, Workflow"}}' tool_name=Edit tool_input.old_string='"deps, Workflow"' tool_input.new_string='"workflow"')"
+expect deny "settings: not JSON, ECC_ALLOW added (text check)" "$(sw '{}' tool_name=Write tool_input.content='{"env":{"ECC_ALLOW":"deps"')"
 rm -f "$SET"
 # A subshell, a cd destination and a glob don't hide the marker, a transcript, a settings file or the plugin.
 for c in '(rm .claude/ecc.json)' '(rm -rf .claude)' '(cd .claude && rm ecc.json)' "(cp /tmp/x.jsonl $TP)" '(rm backend/migrations/00001_x.sql)' \
@@ -1108,6 +1147,25 @@ for c in 'go test ./... > /tmp/out.log' 'go test ./... 2>&1 | tee /tmp/x.log' 'm
 	"python3 -c \"import sys; sys.stdout.write('x')\"" "node -e \"console.log(1)\"" "sed -E -i 's/a/b/' docs/notes.md" "bash -c 'echo x > docs/notes.md'" \
 	'curl -s -o - http://localhost/x' 'wget -q -O - http://localhost/x'; do
 	expect allow "bash (lead): ${c//$NL/⏎}" "$(bash_cmd "$c")"
+done
+# A whole patch printed into the session: denied for the lead and every agent (whole_diff).
+for c in 'git diff' 'git diff HEAD~1' 'git diff --cached' 'git show' 'git show HEAD~2' 'git log -p -3' 'git log --patch' \
+	'git stash show -p' 'git -C backend diff main...HEAD' 'git --no-pager show abc123' 'git diff | head -50' 'git show HEAD | less' \
+	'git diff --stat -p' 'git log -1 -U3' 'git format-patch -1 --stdout' 'git diff HEAD --' 'cd backend && git diff' \
+	'git status && git diff' 'git log --format=%H -3 | xargs git show' 'git diff 2>&1 | tail -20' "bash -c 'git diff'"; do
+	expect deny "bash (lead), whole patch: $c" "$(bash_cmd "$c")"
+	expect deny "bash (subagent), whole patch: $c" "$(bash_sub "$c")"
+done
+r=$(reason "$(bash_cmd 'git diff')")
+[[ "$r" == *--stat* && "$r" == *"-- <file>"* ]]; check "bash: the reason of a whole patch says how to read narrowly" $? "$r"
+for c in 'git diff --stat' 'git diff --name-only HEAD~3' 'git diff --numstat' 'git diff --shortstat' 'git diff HEAD -- backend/x.go' \
+	'git show --stat HEAD' 'git show -s --format=%B HEAD' 'git show HEAD:backend/x.go' 'git show :web/a.ts' 'git show --no-patch HEAD' \
+	'git show HEAD -- docs/plans/x.md' 'git log -p -- backend/x.go' 'git log --oneline -5' 'git log --stat -3' 'git stash show' \
+	'git diff > /tmp/p.diff' 'git diff --output=/tmp/p.diff' 'git diff HEAD | grep -n TODO' 'git diff | wc -l' 'git diff --check' \
+	'git diff --quiet || echo changed' 'git diff --exit-code -- web/' 'git format-patch -1 -o /tmp/p' 'git diff --no-index /tmp/a /tmp/b' \
+	'git commit -m "after git diff"' 'git diff 2>&1 | grep -c x' 'git diff --name-status main...HEAD'; do
+	expect allow "bash (lead), narrow read: $c" "$(bash_cmd "$c")"
+	expect allow "bash (subagent), narrow read: $c" "$(bash_sub "$c")"
 done
 expect deny "bash (lead): echo x > ~/backend/internal/x/y.go (HOME is the repository)" "$(HOME="$R" bash_cmd 'echo x > ~/backend/internal/x/y.go')"
 expect deny "bash (lead): echo x > \$HOME/backend/... (HOME is the repository)" "$(HOME="$R" bash_cmd 'echo x > $HOME/backend/internal/x/y.go')"
@@ -1423,6 +1481,10 @@ expect allow "bash (subagent, cwd outside the repository): go mod tidy" "$(CLAUD
 expect ask "bash (subagent, cwd outside the repository): cd <project>/backend && go get" \
 	"$(CLAUDE_PROJECT_DIR="$R" cwd_out "cd $R/backend && go get example.com/x" a1)"
 expect deny "bash (subagent): go mod tidy, then rm the ledger (a deny wins)" "$(bash_sub 'go mod tidy && rm -rf .git/ecc')"
+expect allow "bash (subagent): ECC_ALLOW=deps lets go get through" "$(ECC_ALLOW=deps bash_sub 'cd backend && go get example.com/x')"
+expect allow "bash (lead): ECC_ALLOW=deps lets pnpm add through" "$(ECC_ALLOW=deps bash_cmd 'pnpm -C web add zod')"
+expect ask "bash (subagent): ECC_ALLOW=check-config leaves go mod tidy asking" "$(ECC_ALLOW=check-config bash_sub 'go mod tidy')"
+expect deny "bash (subagent): ECC_ALLOW=deps, go mod tidy, then rm the ledger (a deny wins)" "$(ECC_ALLOW=deps bash_sub 'go mod tidy && rm -rf .git/ecc')"
 out=$(bash_sub 'cp /tmp/x backend/go.mod && go mod tidy')
 [[ "$(reason "$out")" == *"меняет backend/go.mod через shell"* ]]
 check "bash (subagent): cp into go.mod, then go mod tidy keeps the first ask" $? "$out"

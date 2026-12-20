@@ -7,7 +7,7 @@ H="$ROOT/hooks/scripts"
 TMP=$(mktemp -d)
 trap 'rm -rf -- "$TMP"' EXIT
 pass=0 fail=0
-unset CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT
+unset CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT ECC_ALLOW
 # Hooks act only in a repository with the ecc marker: the cases below run in one ($TMP); the
 # "without the marker" cases at the end use a repository without it.
 git -C "$TMP" init -q
@@ -166,6 +166,10 @@ fi
 out=$(doctor "$PATH" startup)
 ! grep -q 'jq и python3\|timeout (coreutils)' <<<"$out"; check "doctor: quiet about tools that are present" $? "$out"
 ! grep -q 'flock\|запасн' <<<"$out"; check "doctor: quiet about python3 and flock when they are present" $? "$out"
+out=$(ECC_ALLOW=' Deps, WORKFLOW dep' doctor "$PATH" startup)
+grep -q 'ECC_ALLOW' <<<"$out" && grep -q 'deps, workflow' <<<"$out" && grep -q '«dep»' <<<"$out"
+check "doctor: names the questions ECC_ALLOW lets through and the names it doesn't know" $? "$out"
+out=$(ECC_ALLOW=deps doctor "$PATH" compact); [[ -z "$out" ]]; check "doctor: ECC_ALLOW is named at a session start, not after /compact" $? "$out"
 
 # --- without the marker every hook does nothing ---------------------------------------------
 bare="$TMP/bare"

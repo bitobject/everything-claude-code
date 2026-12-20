@@ -42,7 +42,8 @@ Skill tool when the change needs them: `ecc:openapi-contract-first` (security in
 
 ## Procedure
 
-1. Scope the change (`git diff HEAD` or the given range) and map the attack surface it touches:
+1. Scope the change (`git diff --stat HEAD` or the given range, then `git diff <range> -- <file>`
+   one file at a time: a whole patch is refused) and map the attack surface it touches:
    entry points (HTTP operations in `api/openapi.yaml`, Server Actions, webhooks, jobs), data
    stores, outbound calls, secrets. When the caller names a plan (`docs/plans/<slug>.md`), read
    its risks and criteria: the security-relevant ones must hold in the change.

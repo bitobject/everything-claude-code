@@ -48,7 +48,8 @@ problems), `ecc:seo` (indexable pages).
 ## Workflow
 
 1. **Scope.** PR: `git diff --name-only "$(git merge-base HEAD origin/<base>)"...HEAD -- web/` (get the base from
-   `gh pr view --json baseRefName` when available; never assume `main`). Local: `git diff --staged` then `git diff`.
+   `gh pr view --json baseRefName` when available; never assume `main`). Local: `git diff --staged --stat -- web/` and `git diff --stat -- web/`, then `git diff -- <file>`
+   one file at a time (a whole patch is refused).
    If no `web/` files changed, say so and stop. When the caller names a plan (`docs/plans/<slug>.md`), read it. The
    plan check is yours unless the caller says `code-reviewer` does it; the `Plan:` line of the report, right after
    `Checks:`, gives its result:

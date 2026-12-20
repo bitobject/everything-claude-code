@@ -2,7 +2,8 @@
 # SessionStart (startup, resume, clear): in a repository with the ecc marker, check what the hooks
 # and ecc-verify need and tell the user, once per session start, which checks are off because
 # something is missing. Hooks fail open: without this message a missing tool would silently switch
-# a protection off. Silent when everything is in place.
+# a protection off. It names the questions ECC_ALLOW lets through too, and the names in it that it
+# doesn't know. Silent when everything is in place and ECC_ALLOW isn't set.
 set -u
 HOOK_INPUT=$(cat)
 . "$(dirname -- "$0")/lib.sh" || exit 0
@@ -57,8 +58,26 @@ if [[ -f "$root/web/package.json" ]]; then
 	fi
 fi
 
-((${#missing[@]})) || exit 0
-msg="ecc: часть проверок выключена, потому что не хватает:"
-for m in "${missing[@]}"; do msg+=$'\n'"- $m"; done
+msg=""
+if ((${#missing[@]})); then
+	msg="ecc: часть проверок выключена, потому что не хватает:"
+	for m in "${missing[@]}"; do msg+=$'\n'"- $m"; done
+fi
+# The questions ECC_ALLOW lets through, and the names it doesn't know: a typo would otherwise leave
+# a question on without a word.
+if [[ -n "${ECC_ALLOW:-}" ]]; then
+	on="" unknown="" words=()
+	read -ra words <<<"$(ecc_allow_words)"
+	for w in ${words[@]+"${words[@]}"}; do
+		if [[ " $ECC_ALLOW_CASES " == *" $w "* ]]; then
+			[[ ", $on, " == *", $w, "* ]] || on+="${on:+, }$w"
+		else
+			unknown+="${unknown:+, }«$w»"
+		fi
+	done
+	msg+="${msg:+$'\n'}ecc: ECC_ALLOW — эти вопросы хуки не задают: ${on:-никакие}"
+	[[ -z "$unknown" ]] || msg+=$'\n'"ecc: ECC_ALLOW — неизвестные имена ничего не разрешают: $unknown (есть: ${ECC_ALLOW_CASES// /, })"
+fi
+[[ -n "$msg" ]] || exit 0
 emit_system_message "$msg"
 exit 0

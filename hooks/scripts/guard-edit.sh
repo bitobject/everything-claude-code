@@ -22,13 +22,16 @@
 #         package.json (dependencies);
 #   ask   an edit of an existing test that removes or rewrites an assertion line or a table
 #         expectation (want: …, expected = …).
+# Each ask stays silent when the user names its case in ECC_ALLOW (lib.sh): migrations,
+# check-config, deps (go.mod, package.json), tests. No deny is let through.
 # In an ecc session, for everyone and wherever the file is:
 #   deny  a session transcript (*.jsonl under the directory of transcript_path): guard-agent.sh
 #         reads the heavy model's limit errors from it, and only Claude Code writes it;
 #   deny  a settings file (.claude/settings*.json, the user's settings*.json) whose resulting JSON
 #         adds or changes a switch towards off: env ECC_GUARDS, ECC_LEAD_EDIT_LINES (0 or looser),
-#         ECC_STOP_GATE, disableAllHooks, or this plugin's enabledPlugins entry (not true); a text
-#         check with \uXXXX escapes decoded when the result isn't JSON;
+#         ECC_STOP_GATE, a name added to ECC_ALLOW, disableAllHooks, or this plugin's
+#         enabledPlugins entry (not true); a text check with \uXXXX escapes decoded when the result
+#         isn't JSON;
 #   deny  the installed plugin (CLAUDE_PLUGIN_ROOT, or two levels above this script), Claude Code's
 #         plugin store (${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/) and the managed settings
 #         (/etc/claude-code/): after installation only the user changes them (memory files and
@@ -346,6 +349,9 @@ bad = [k for k in ("ECC_GUARDS", "ECC_STOP_GATE") if off(eb, k) and not off(ea, 
 la, lb = limit(ea), limit(eb)
 if la != 0 and (lb == 0 or lb > la):
     bad.append("ECC_LEAD_EDIT_LINES")
+allow = lambda e: set(str(e.get("ECC_ALLOW", "")).replace(",", " ").lower().split())
+if allow(eb) - allow(ea):
+    bad.append("ECC_ALLOW")
 if on(b.get("disableAllHooks")) and not on(a.get("disableAllHooks")):
     bad.append("disableAllHooks")
 pa = a.get("enabledPlugins") if isinstance(a.get("enabledPlugins"), dict) else {}
@@ -486,6 +492,7 @@ main() {
 		done
 		for base in main master; do
 			if git -C "$root" cat-file -e "$base:$rel" 2>/dev/null; then
+				ecc_allowed migrations && break
 				ask="ecc: миграция $rel уже есть в локальной ветке $base. Если её где-то применили, правка разойдётся с базой — нужна новая миграция. Разрешить правку?"
 				break
 			fi
@@ -501,7 +508,7 @@ main() {
 		return 0
 	fi
 
-	if ecc_is_check_config "$rel"; then
+	if ecc_is_check_config "$rel" && ! ecc_allowed "$(ecc_config_case "$rel")"; then
 		emit_ask "ecc: $rel задаёт проверки или зависимости проекта. Изменение меняет то, что считается «прошло». Разрешить эту правку?"
 		return 0
 	fi
@@ -509,6 +516,7 @@ main() {
 	case "$rel" in
 	*_test.go | *.test.ts | *.test.tsx | *.test.js | *.test.jsx | *.test.mts | *.spec.ts | *.spec.tsx | *.spec.js | *.spec.mts)
 		[[ -f "$file" ]] || return 0
+		ecc_allowed tests && return 0
 		case "$(json_get '.tool_name')" in
 		Write)
 			old=$(cat -- "$file" 2>/dev/null)

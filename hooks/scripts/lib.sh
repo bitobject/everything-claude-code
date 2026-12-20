@@ -221,6 +221,44 @@ ecc_is_check_runner() {
 	return 1
 }
 
+# --- the questions the user lets through ------------------------------------------------------
+# ECC_ALLOW (the env of the user's settings) names the questions ("ask") the guards skip: names
+# separated by commas or spaces, in any case. A deny is never let through, and a name that isn't in
+# ECC_ALLOW_CASES does nothing (doctor.sh names it at the session start).
+#   migrations    a migration that only a local main has (guard-edit, guard-bash);
+#   check-config  a check's configuration (ecc_is_check_config) but go.mod and package.json;
+#   deps          go.mod, package.json and the commands that change the dependencies (dep_changes);
+#   tests         an edit that changes an existing test's assertions, a test written, moved or
+#                 deleted through the shell (a test under internal/archtest/ needs check-config too);
+#   db-host       a database host of a single label (db);
+#   workflow      a Workflow script (guard-agent).
+# Only the user sets it: writing it into a settings file is denied (ECC_SWITCHES), narrowing it isn't.
+ECC_ALLOW_CASES='migrations check-config deps tests db-host workflow'
+ECC_ALLOW_SET=""
+
+# ecc_allow_words : the names in ECC_ALLOW, lowercase, separated by single spaces.
+ecc_allow_words() {
+	local w=()
+	read -ra w <<<"$(printf '%s' "${ECC_ALLOW:-}" | tr ',[:space:]' ' ' | tr '[:upper:]' '[:lower:]')"
+	printf '%s' "${w[*]-}"
+}
+
+# ecc_allowed <name> : true when ECC_ALLOW lets that question through.
+ecc_allowed() {
+	[[ -n "${ECC_ALLOW:-}" ]] || return 1
+	[[ -n "$ECC_ALLOW_SET" ]] || ECC_ALLOW_SET=" $(ecc_allow_words) "
+	[[ "$ECC_ALLOW_SET" == *" $1 "* ]]
+}
+
+# ecc_config_case <path relative to the repository root> : the ECC_ALLOW name of a check's
+# configuration: deps for go.mod and package.json, check-config for the rest.
+ecc_config_case() {
+	case "${1##*/}" in
+	go.mod | package.json) echo deps ;;
+	*) echo check-config ;;
+	esac
+}
+
 # --- the lead's budget -----------------------------------------------------------------------
 # The main session (the lead) designs, plans, briefs and accepts; it changes at most
 # ECC_LEAD_EDIT_LINES (default 20) lines of code and tests per commit itself, and a bigger change
@@ -431,9 +469,9 @@ ecc_lead_claim() {
 }
 
 # --- what turns the guards off or forges their evidence ---------------------------------------------
-# ECC_SWITCHES : the settings that switch the guards, all hooks or the plugin off (the text check,
-# when a settings file can't be read as JSON).
-ECC_SWITCHES='ECC_GUARDS|ECC_LEAD_EDIT_LINES|ECC_STOP_GATE|disableAllHooks|enabledPlugins'
+# ECC_SWITCHES : the settings that switch the guards, all hooks or the plugin off, or let the user's
+# questions through (the text check, when a settings file can't be read as JSON).
+ECC_SWITCHES='ECC_GUARDS|ECC_LEAD_EDIT_LINES|ECC_STOP_GATE|ECC_ALLOW|disableAllHooks|enabledPlugins'
 
 # ecc_realpath <path> : the path with symlinks resolved, also when its last parts don't exist yet.
 ecc_realpath() {

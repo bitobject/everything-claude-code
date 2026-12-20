@@ -21,7 +21,8 @@
 #         ecc agents, on the models of their definitions), on a model of no known family (inherit,
 #         default, an unknown id), and a lookup agent (Explore, claude-code-guide, web-fetch,
 #         statusline-setup) on anything but sonnet or haiku;
-#   ask   a Workflow script: it starts agents itself, and their models aren't checked here.
+#   ask   a Workflow script: it starts agents itself, and their models aren't checked here
+#         (silent with workflow in ECC_ALLOW, lib.sh).
 # `effort` is free for those other agents. The lead session's own model is the user's choice
 # (/model) and isn't checked here. ECC_GUARDS=0 turns this off. Internal errors never block
 # silently: the user is told.
@@ -268,6 +269,7 @@ main() {
 	case "$(json_get '.tool_name')" in Agent | Task | Workflow) ;; *) return 0 ;; esac
 	ecc_enabled || return 0
 	if [[ "$(json_get '.tool_name')" == Workflow ]]; then
+		ecc_allowed workflow && return 0
 		emit_ask "ecc: скрипт Workflow сам запускает агентов, и хуки не сверяют их модели и effort с таблицей моделей плагина. Разрешить этот запуск?"
 		return 0
 	fi

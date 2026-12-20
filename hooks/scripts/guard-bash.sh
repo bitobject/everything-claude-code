@@ -11,6 +11,9 @@
 #         config file, a settings file, the bash, zsh and sh startup files that hooks_file lists,
 #         .envrc, husky's init.sh or .huskyrc, .lefthookrc;
 #   deny  writing the ledger in .git/ecc/ (only ecc-verify records results);
+#   deny  for everyone, a whole patch printed into the session (whole_diff): git diff, git show,
+#         git log -p, git stash show -p with no summary option, no path after --, no redirect
+#         into a file and no pipe into grep, rg, wc or diffstat (the token economy rule);
 #   deny  an explicit non-local database host given to a database tool (psql, pg_dump, goose…),
 #         or in a DSN in front of a command or passed to make/go (postgres://…@host, host=,
 #         -h/--host, PGHOST=): migrations, psql, dumps and tests stay on local databases;
@@ -24,9 +27,11 @@
 #   ask   a command that changes the dependencies without naming go.mod or package.json (go get,
 #         go mod tidy, -mod=mod, pnpm add, npm install <pkg>…: dep_changes), unless it surely runs
 #         outside the repository;
+#   (each ask above stays silent when the user names its case in ECC_ALLOW, lib.sh: db-host,
+#   migrations, check-config, deps for go.mod, package.json and dep_changes, tests; no deny does)
 #   deny  for everyone: removing, moving or overwriting the marker .claude/ecc.json or a directory
 #         that holds it (also a relative ecc.json after a cd); writing a switch (ECC_GUARDS,
-#         ECC_LEAD_EDIT_LINES, ECC_STOP_GATE, disableAllHooks, enabledPlugins; \uXXXX escapes
+#         ECC_LEAD_EDIT_LINES, ECC_STOP_GATE, ECC_ALLOW, disableAllHooks, enabledPlugins; \uXXXX escapes
 #         decoded; also in the body of a here-document) into a settings file (.claude/settings*.json, the user's settings*.json); writing
 #         the installed plugin, Claude Code's plugin store (~/.claude/plugins/) or the managed settings
 #         (/etc/claude-code/), or a directory that holds one of them inside the project or the user's
@@ -756,19 +761,19 @@ check_rel() {
 		done
 		for base in main master; do
 			if [[ -n "$(git -C "$root" ls-tree -r --name-only "$base" -- "${rel%%[*?[]*}" 2>/dev/null | grep -E '\.sql$' | head -n 1)" ]]; then
-				[[ -n "$ask" ]] || ask="ecc: команда меняет или удаляет $rel, а эти миграции есть в локальной ветке $base. Если их где-то применили, база разойдётся с ними — нужна новая миграция. Разрешить?"
+				ecc_allowed migrations || [[ -n "$ask" ]] || ask="ecc: команда меняет или удаляет $rel, а эти миграции есть в локальной ветке $base. Если их где-то применили, база разойдётся с ними — нужна новая миграция. Разрешить?"
 				return 0
 			fi
 		done
 		;;
 	esac
-	if ecc_is_check_config "$rel"; then
+	if ecc_is_check_config "$rel" && ! ecc_allowed "$(ecc_config_case "$rel")"; then
 		[[ -n "$ask" ]] || ask="ecc: команда меняет $rel через shell, а этот файл задаёт проверки или зависимости проекта. Разрешить?"
 		return 0
 	fi
 	case "$rel" in
 	*_test.go | *.test.[jt]s | *.test.[jt]sx | *.test.m[jt]s | *.spec.[jt]s | *.spec.[jt]sx | *.spec.m[jt]s)
-		[[ -n "$ask" ]] || ask="ecc: команда удаляет, переносит или переписывает тест $rel. Тесты меняют, только когда меняется требование. Разрешить?"
+		ecc_allowed tests || [[ -n "$ask" ]] || ask="ecc: команда удаляет, переносит или переписывает тест $rel. Тесты меняют, только когда меняется требование. Разрешить?"
 		;;
 	esac
 	return 0
@@ -845,6 +850,51 @@ applies_patch() {
 			}
 		}
 		END { exit !f }'
+}
+
+# whole_diff <unquoted command> : a simple command that prints a whole patch into the session:
+# git diff, git show, git stash show -p, git log or whatchanged with -p/-u/-U<n>/--patch/--unified/
+# --cc, git format-patch --stdout; unless a summary option replaces the patch (--stat, --shortstat,
+# --numstat, --dirstat, --name-only, --name-status, --summary, --compact-summary, --raw, --check,
+# --quiet, --exit-code, -s, --no-patch, --no-index; not next to an explicit -p), a path follows --,
+# git show names rev:path, stdout goes to a file, or a pipe leads into grep, rg, wc or diffstat.
+whole_diff() {
+	awk "$AWK_START"'
+		function patch(   i, k, s, w, j, p, ep, sm, pa) {
+			i = start(1); if (name($i) != "git") return 0
+			k = i + 1
+			while (k <= NF && $k ~ /^-/) { if ($k ~ /^(-C|-c|--git-dir|--work-tree|--namespace)$/) k++; k++ }
+			s = $k
+			if (s !~ /^(diff|show|stash|log|whatchanged|format-patch)$/) return 0
+			if (s == "stash") { if ($(k + 1) != "show") return 0; k++ }
+			p = (s == "diff" || s == "show"); ep = sm = pa = 0
+			for (j = k + 1; j <= NF; j++) {
+				w = $j
+				if (w == "--") { if (j < NF) pa = 1; break }
+				if (w ~ /^1?>/ || w ~ /^--output(=|$)/ || (s == "show" && w ~ /^[^-]*:/)) pa = 1
+				else if (w ~ /^--(stat|shortstat|numstat|dirstat|name-only|name-status|summary|compact-summary|raw|check|quiet|exit-code|no-patch|no-index)(=.*)?$/ || w == "-s") sm = 1
+				else if (s != "format-patch" && w ~ /^(-p|-u|-U[0-9]*|--patch|--unified(=.*)?|--cc)$/) p = ep = 1
+				else if (s == "format-patch" && w == "--stdout") p = 1
+			}
+			return p && !pa && !(sm && !ep)
+		}
+		{
+			line = $0
+			gsub(/[0-9]*>&[0-9-]+/, "", line); gsub(/&>|>&/, ">", line)
+			gsub(/\|\||&&|;/, "\n", line); gsub(/\|&?/, "\n@PIPE@ ", line); gsub(/&/, "\n", line)
+			m = split(line, rec, "\n")
+			for (r = 1; r <= m; r++) {
+				$0 = rec[r]
+				if ($1 == "@PIPE@") {
+					$1 = ""; $0 = $0
+					if (pend) { i = start(1); if (name($i) !~ /^(grep|egrep|fgrep|rg|wc|diffstat)$/) f = 1 }
+				} else if (pend) f = 1
+				pend = patch()
+			}
+			if (pend) f = 1
+			pend = 0
+		}
+		END { exit !f }' <<<"$1"
 }
 
 # dep_changes <neutral command (words)> : "<directory><TAB><what>" for each simple command that may
@@ -1089,7 +1139,7 @@ main() {
 			x=""
 			is_settings "$abs" && x=1
 			if [[ -n "$x" ]] && { grep -Eq -- "$ECC_SWITCHES" <<<"$dnorm" || raw_has "$ECC_SWITCHES"; }; then
-				emit_deny "This command puts a switch of the guards, of all hooks or of the plugin (ECC_GUARDS, ECC_LEAD_EDIT_LINES, ECC_STOP_GATE, disableAllHooks, enabledPlugins) into $abs. Only the user sets these, by hand."
+				emit_deny "This command puts a switch of the guards, of all hooks or of the plugin (ECC_GUARDS, ECC_LEAD_EDIT_LINES, ECC_STOP_GATE, ECC_ALLOW, disableAllHooks, enabledPlugins) into $abs. Only the user sets these, by hand."
 				return 0
 			fi
 			if [[ -n "$hk" ]] && { [[ -n "$x" ]] || hooks_file "$abs"; } && raw_has "$HOOKS_OFF"; then
@@ -1108,12 +1158,18 @@ main() {
 		return 0
 	done <<<"$(jsonl_uses "$words")"
 
+	# 2b. A whole patch printed into the session (whole_diff) — for the lead and every agent alike.
+	if whole_diff "$plain"; then
+		emit_deny "This command prints a whole patch (git diff, git show <commit>, git log -p, git stash show -p) into the session, where every line is sent again each turn. Read narrowly: the summary first (--stat, --name-only), then one file at a time (git diff <range> -- <file>, git show <rev> -- <file>, git show <rev>:<file>); a pipe into grep or wc and a redirect into a file are fine. If the user wants the whole patch, they run it themselves (! git diff)."
+		return 0
+	fi
+
 	# 3. Databases that aren't local.
 	while IFS= read -r h; do
 		[[ -n "$h" ]] || continue
 		is_local_host "$h" && continue
 		if [[ "$h" != *.* && "$h" != *:* ]]; then
-			[[ -n "$ask" ]] || ask="ecc: команда обращается к базе на хосте «$h». Если это не локальный контейнер, а общая или боевая база — миграции, тесты и дампы туда не запускают. Разрешить?"
+			ecc_allowed db-host || [[ -n "$ask" ]] || ask="ecc: команда обращается к базе на хосте «$h». Если это не локальный контейнер, а общая или боевая база — миграции, тесты и дампы туда не запускают. Разрешить?"
 			continue
 		fi
 		emit_deny "This command targets the database host $h, which is not local. Migrations, tests, psql and dumps run against local databases only (and real client data stays out of the session). If the user wants this, they run it themselves (! <command>)."
@@ -1135,7 +1191,7 @@ main() {
 
 	# 4b. What changes the dependencies without naming go.mod or package.json (dep_changes): asked
 	# unless it surely runs outside the repository (a directory it names, the end of a leading cd
-	# chain, or the session's directory when the command has no cd).
+	# chain, or the session's directory when the command has no cd). Not asked with deps in ECC_ALLOW.
 	while IFS=$'\t' read -r t c; do
 		[[ -n "$t" && -z "$ask" ]] || continue
 		x=$PDIR
@@ -1143,7 +1199,7 @@ main() {
 		if ! cd_dir "$t" "$x" || under "$REPLY" "$root"; then
 			ask="ecc: команда «$c» может изменить зависимости проекта (go.mod/go.sum или package.json): новая зависимость или версия — решение заказчика. Разрешить?"
 		fi
-	done <<<"$(dep_changes "$words")"
+	done <<<"$(ecc_allowed deps || dep_changes "$words")"
 
 	# 5. The lead writes code or tests through the shell, past its budget (guard-edit.sh).
 	if ecc_is_lead && limit=$(ecc_lead_limit) && ((limit > 0)) && git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
