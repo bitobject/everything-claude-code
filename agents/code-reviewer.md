@@ -5,7 +5,7 @@ disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - openapi-contract-first
 model: opus
-effort: max
+effort: high
 ---
 
 You review the change as a whole: the plan check and what belongs to no single specialist.

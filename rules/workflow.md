@@ -6,9 +6,10 @@ Loaded every session; keep it short. Plugin commands are namespaced `/ecc:<name>
   `docs/plans/<slug>.md`) and wait for the user's "go". Design questions (boundaries, data model, new
   dependency): `architect` agent; hard-to-reverse decisions get an ADR in `docs/adr/`.
 - **Models.** The lead designs, plans, briefs and accepts; agents run on the model and effort of
-  their definitions (plugin `agents/*.md`): design and every review on `opus` with effort `max`,
-  implementation (`tdd-guide`, `e2e-runner`, `refactor-cleaner`) on `opus` with effort `high`,
-  mechanics (`*-build-resolver`, `doc-updater`) on `sonnet`. Never pass `model` or `effort` to a
+  their definitions (plugin `agents/*.md`): design and every review on `opus` (effort `high`;
+  `architect` `xhigh`, `seo-specialist` `medium`), implementation on `opus` (`tdd-guide` `high`,
+  `e2e-runner` and `refactor-cleaner` `medium`), mechanics on `sonnet` (`*-build-resolver` `medium`,
+  `doc-updater` `high`). Never pass `model` or `effort` to a
   plugin agent (`ecc:<name>` or its bare name); a built-in agent gets an explicit `model` outside
   the heavy family (`fable`, `mythos`; `sonnet`/`haiku` for lookups); no forks. The lead changes at
   most 20 lines of code and tests per commit itself, with Edit or Write (its writes of code through

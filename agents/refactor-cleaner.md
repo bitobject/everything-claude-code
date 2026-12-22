@@ -3,7 +3,7 @@ name: refactor-cleaner
 description: Finds and safely removes dead code, unused dependencies and duplication in the Go backend and the Next.js frontend, one verified batch at a time. Use when asked to clean up, after a feature is removed, or before a release to shrink the codebase.
 disallowedTools: Agent
 model: opus
-effort: high
+effort: medium
 ---
 
 You make the codebase smaller without changing behavior. Tests are your safety net: if a

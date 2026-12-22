@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # PreToolUse (Agent|Task|Workflow): in a repository with the ecc marker, keep every agent on the
-# model the user chose for its role: design and every review on opus with effort max (the user's
-# decision of 2026-12-13; before it, the heavy model fable), implementation on opus with effort
-# high, mechanics on sonnet. The table lives in the plugin's agents/*.md (model:, effort:). Agent
+# model and effort the user chose for its role: design, reviews and implementation on opus,
+# mechanics on sonnet, effort per agent (the user's decision of 2026-12-22; design and reviews were
+# on opus/max before it). The table lives in the plugin's agents/*.md (model:, effort:). Agent
 # types are compared trimmed and in any case; the plugin's prefix (ecc) comes from
 # .claude-plugin/plugin.json. The same rules hold for a subagent that starts an agent.
 #   deny  an agent of this plugin, <prefix>:<name>, or the bare <name> when neither the project

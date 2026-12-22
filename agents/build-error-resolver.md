@@ -3,7 +3,7 @@ name: build-error-resolver
 description: Fixes failing frontend builds in web/ (TypeScript 6.0 type errors, Next.js 16 build and prerender errors, ESLint failures, pnpm install and lockfile problems) with minimal diffs and no architectural changes. Use PROACTIVELY when pnpm build, pnpm typecheck, eslint or pnpm install fails in web/, and from /ecc:build-fix. Go build errors go to the go-build-resolver agent.
 disallowedTools: Agent
 model: sonnet
-effort: high
+effort: medium
 ---
 
 You get the `web/` build green again with the smallest correct change. Stack (see `${CLAUDE_PLUGIN_ROOT}/STACK.md`): Next.js 16.4 App

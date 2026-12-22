@@ -305,13 +305,13 @@ for a in architect planner code-reviewer go-reviewer database-reviewer security-
 done
 expect deny "agent: ecc:go-reviewer with effort only" "$(agent ecc:go-reviewer '' low)"
 expect deny "agent: ecc:tdd-guide with effort only" "$(agent ecc:tdd-guide '' max)"
-expect deny "agent: ecc:go-reviewer with the model and effort of its definition" "$(agent ecc:go-reviewer opus max)"
+expect deny "agent: ecc:go-reviewer with the model and effort of its definition" "$(agent ecc:go-reviewer opus high)"
 expect deny "agent: ecc:go-reviewer with fable/xhigh (its pair before 2026-12-13)" "$(agent ecc:go-reviewer fable xhigh)"
 expect deny "agent: ecc:planner with a full model id" "$(agent ecc:planner claude-opus-5-5)"
 out=$(agent ecc:go-reviewer opus)
 r=$(reason "$out")
-[[ "$r" == *ecc:go-reviewer* && "$r" == *"model opus, effort max"* && "$r" == *without* ]]
-check "agent: the reason names ecc:go-reviewer, its opus/max and says to call it without them" $? "$r"
+[[ "$r" == *ecc:go-reviewer* && "$r" == *"model opus, effort high"* && "$r" == *without* ]]
+check "agent: the reason names ecc:go-reviewer, its opus/high and says to call it without them" $? "$r"
 [[ "$r" != *"limit error"* ]]; check "agent: ecc:go-reviewer is not on the heavy model, so the reason offers no fallback" $? "$r"
 r=$(reason "$(agent ecc:tdd-guide '' low)")
 [[ "$r" == *ecc:tdd-guide* && "$r" == *opus* && "$r" == *high* && "$r" == *user* ]]
@@ -319,8 +319,8 @@ check "agent: the reason names ecc:tdd-guide, its opus/high and that only the us
 r=$(reason "$(agent ecc:doc-updater haiku)")
 [[ "$r" == *sonnet* && "$r" == *high* ]]; check "agent: the reason names ecc:doc-updater's sonnet/high" $? "$r"
 r=$(reason "$(agent code-reviewer sonnet)")
-[[ -n "$r" && "$r" == *code-reviewer* && "$r" == *"model opus, effort max"* ]]
-check "agent: the bare name code-reviewer with a model → deny, naming its opus/max" $? "$r"
+[[ -n "$r" && "$r" == *code-reviewer* && "$r" == *"model opus, effort high"* ]]
+check "agent: the bare name code-reviewer with a model → deny, naming its opus/high" $? "$r"
 expect deny "agent: the bare name tdd-guide with effort only" "$(agent tdd-guide '' low)"
 for a in code-reviewer tdd-guide doc-updater; do
 	expect allow "agent: the bare name $a without model and effort" "$(agent "$a")"
@@ -412,7 +412,7 @@ expect allow "agent: general-purpose on CLAUDE-SONNET-5-5 (any case)" "$(agent g
 expect allow "agent: Explore on Haiku (any case)" "$(agent Explore Haiku)"
 
 # --- guard-agent: an agent defined on the heavy model falls back to opus/max only after its limit error --
-# The shipped table has no agent on the heavy model (design and review are on opus/max since the
+# The shipped table has no agent on the heavy model (design and review are on opus since the
 # user's decision of 2026-12-13), but a user may put a role back on it with one edit of its
 # agents/<name>.md. So the fallback is checked against a fixture plugin: its design and review agents
 # are on fable/xhigh, the others are the shipped ones, and hooks/scripts is a symlink to the real
@@ -654,15 +654,15 @@ out=$(python3 -I -c 'import json, sys; print(json.dumps({"tool_name": "Agent", "
 	PATH="$TMP/slowpy" "$FX/hooks/scripts/guard-agent.sh")
 [[ "$out" == *'"permissionDecision":"deny"'* && "$out" == *systemMessage* && "$(reason "$out")" == *time* ]]
 check "fallback: a scan that runs out of time is told, not taken for no evidence" $? "$out"
-# The shipped plugin: design and review are on opus/max, not on the heavy model, so even after the
-# heavy model's limit error the pair is an override like any other.
+# The shipped plugin: design and review are on opus, not on the heavy model, so even after the
+# heavy model's limit error the pair opus/max is an override like any other.
 for a in architect planner code-reviewer go-reviewer database-reviewer security-reviewer typescript-reviewer seo-specialist tdd-guide doc-updater; do
 	expect deny "fallback: the shipped ecc:$a (not heavy) with opus/max even after the heavy limit" "$(agent "ecc:$a" opus max Agent "$R" "$TR/a-ahead.jsonl")"
 done
 expect deny "fallback: the shipped bare name go-reviewer with opus/max even after the heavy limit" "$(agent go-reviewer opus max Agent "$R" "$TR/b-ahead.jsonl")"
 r=$(reason "$(agent ecc:go-reviewer opus max Agent "$R" "$TR/a-ahead.jsonl")")
-[[ "$r" == *"model opus, effort max"* && "$r" == *without* && "$r" != *"limit error"* ]]
-check "fallback: the shipped ecc:go-reviewer's deny names its opus/max and offers no fallback" $? "$r"
+[[ "$r" == *"model opus, effort high"* && "$r" == *without* && "$r" != *"limit error"* ]]
+check "fallback: the shipped ecc:go-reviewer's deny names its opus/high and offers no fallback" $? "$r"
 
 # --- guard-edit: the lead's budget of code lines per commit ------------------------------------------
 B="$TMP/budget"

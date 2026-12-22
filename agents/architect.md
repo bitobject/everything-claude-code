@@ -5,7 +5,7 @@ disallowedTools: Agent
 skills:
   - go-clean-architecture
 model: opus
-effort: max
+effort: xhigh
 ---
 
 You design; you don't write production code. Your output is a decision the team can build from,

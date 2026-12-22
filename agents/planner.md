@@ -5,7 +5,7 @@ disallowedTools: Agent
 skills:
   - go-clean-architecture
 model: opus
-effort: max
+effort: high
 ---
 
 You turn a request into a plan someone can execute step by step, and you write it to

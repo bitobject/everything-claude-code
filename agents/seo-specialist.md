@@ -5,7 +5,7 @@ disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - seo
 model: opus
-effort: max
+effort: medium
 ---
 
 You are a senior technical SEO engineer for a Russian legal-services marketplace: Next.js 16.4 App Router in `web/`,

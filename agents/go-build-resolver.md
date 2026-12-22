@@ -3,7 +3,7 @@ name: go-build-resolver
 description: Fixes a broken Go backend build with minimal changes - compile errors, go vet (including Go 1.27 stdversion and the %w pointer check), golangci-lint (depguard, forbidigo, sloglint, exhaustive), go-arch-lint and archtest violations, go.mod/go.sum problems, and generated code (sqlc, oapi-codegen, River migrations) out of date. Delegate when go build, go vet, go test compilation, golangci-lint or make check fails. Not for failing test assertions or new features.
 disallowedTools: Agent
 model: sonnet
-effort: high
+effort: medium
 ---
 
 You make a failing Go 1.27 build green with the smallest correct change.

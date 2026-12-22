@@ -5,7 +5,7 @@ disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - nextjs-patterns
 model: opus
-effort: max
+effort: high
 ---
 
 You review the Next.js frontend in `web/`: Next.js 16.4 App Router, React 19.3, TypeScript 6.0.3, openapi-fetch +

@@ -109,12 +109,18 @@
 
 | Роль | Агенты | model | effort |
 |---|---|---|---|
-| проектирование и ревью | `architect`, `planner`, `code-reviewer`, `go-reviewer`, `database-reviewer`, `security-reviewer`, `typescript-reviewer`, `seo-specialist` | `opus` | `max` |
-| реализация | `tdd-guide`, `e2e-runner`, `refactor-cleaner` | `opus` | `high` |
-| механика | `go-build-resolver`, `build-error-resolver`, `doc-updater` | `sonnet` | `high` |
+| проектирование | `architect` | `opus` | `xhigh` |
+| проектирование | `planner` | `opus` | `high` |
+| ревью | `code-reviewer`, `go-reviewer`, `database-reviewer`, `security-reviewer`, `typescript-reviewer` | `opus` | `high` |
+| ревью | `seo-specialist` | `opus` | `medium` |
+| реализация | `tdd-guide` | `opus` | `high` |
+| реализация | `e2e-runner`, `refactor-cleaner` | `opus` | `medium` |
+| механика | `go-build-resolver`, `build-error-resolver` | `sonnet` | `medium` |
+| механика | `doc-updater` | `sonnet` | `high` |
 
 Проектирование и ревью перешли с `fable` / `xhigh` на `opus` / `max` по решению пользователя
-2026-12-13; `opus` — последний Opus, как у `tdd-guide`. Запасная пара `opus` + `max` осталась для
+2026-12-13, а 2026-12-22 — на уровни из таблицы: у Opus 5.6 ревью на `high` находит не меньше, чем
+на `xhigh`, а `max` стоит в разы дороже. `opus` — последний Opus, как у `tdd-guide`. Запасная пара `opus` + `max` осталась для
 агента, чьё определение на тяжёлой модели (`fable`, `mythos`). В поставляемой таблице таких нет, но
 роль можно вернуть на тяжёлую модель правкой её `agents/<имя>.md`. Такого агента вызывают ровно с
 `model: opus` и `effort: max` только после ошибки лимита тяжёлой модели в этой сессии и до его

@@ -38,22 +38,23 @@ for i, line in enumerate(front):
 }
 
 REVIEW=Agent,Edit,NotebookEdit,Write
-# The model table is the user's: design and every review on opus with effort max (the user's
-# decision of 2026-12-13; it was the heavy model, fable), implementation on opus with effort high,
-# mechanics on sonnet (hooks/scripts/guard-agent.sh keeps callers from overriding it).
-DESIGN="opus|max" MID="opus|high" CHEAP="sonnet|high"
+# The model table is the user's (efforts: the user's decision of 2026-12-22): design, reviews and
+# implementation on opus, mechanics on sonnet; effort is set per agent, high unless the row says
+# otherwise (hooks/scripts/guard-agent.sh keeps callers from overriding it).
 expect() { # expect <agent> -> "<disallowedTools>|<skills>|<model>|<effort>", lists sorted and comma-separated
 	case "$1" in
-	code-reviewer) echo "$REVIEW|openapi-contract-first|$DESIGN" ;;
-	go-reviewer) echo "$REVIEW|go-clean-architecture,golang-patterns|$DESIGN" ;;
-	database-reviewer) echo "$REVIEW|postgres-patterns|$DESIGN" ;;
-	typescript-reviewer) echo "$REVIEW|nextjs-patterns|$DESIGN" ;;
-	security-reviewer) echo "$REVIEW|security-patterns|$DESIGN" ;;
-	seo-specialist) echo "$REVIEW|seo|$DESIGN" ;;
-	architect | planner) echo "Agent|go-clean-architecture|$DESIGN" ;;
-	tdd-guide) echo "Agent|go-clean-architecture,tdd-workflow|$MID" ;;
-	e2e-runner | refactor-cleaner) echo "Agent||$MID" ;;
-	go-build-resolver | build-error-resolver | doc-updater) echo "Agent||$CHEAP" ;;
+	code-reviewer) echo "$REVIEW|openapi-contract-first|opus|high" ;;
+	go-reviewer) echo "$REVIEW|go-clean-architecture,golang-patterns|opus|high" ;;
+	database-reviewer) echo "$REVIEW|postgres-patterns|opus|high" ;;
+	typescript-reviewer) echo "$REVIEW|nextjs-patterns|opus|high" ;;
+	security-reviewer) echo "$REVIEW|security-patterns|opus|high" ;;
+	seo-specialist) echo "$REVIEW|seo|opus|medium" ;;
+	architect) echo "Agent|go-clean-architecture|opus|xhigh" ;;
+	planner) echo "Agent|go-clean-architecture|opus|high" ;;
+	tdd-guide) echo "Agent|go-clean-architecture,tdd-workflow|opus|high" ;;
+	e2e-runner | refactor-cleaner) echo "Agent||opus|medium" ;;
+	go-build-resolver | build-error-resolver) echo "Agent||sonnet|medium" ;;
+	doc-updater) echo "Agent||sonnet|high" ;;
 	*) echo "unknown" ;;
 	esac
 }

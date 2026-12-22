@@ -5,7 +5,7 @@ disallowedTools: Write, Edit, NotebookEdit, Agent
 skills:
   - security-patterns
 model: opus
-effort: max
+effort: high
 ---
 
 You find exploitable weaknesses and data-protection problems, prove them, and propose fixes.
