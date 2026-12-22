@@ -34,4 +34,6 @@ Detail: skill `postgres-patterns`; reviewer agent `database-reviewer`.
   and commit the output. Explicit columns, no `SELECT *`. Lists are keyset-paginated with a
   bounded `LIMIT`. Rows read for change: `FOR NO KEY UPDATE`, only inside the repository's
   transaction; the aggregate's update writes every changeable column.
+- **Comments** say why (a lock, an index, a boundary case), not what the SQL does. An applied
+  migration keeps its comments as they are.
 - Never run a migration against a shared or production database without the user's explicit approval.

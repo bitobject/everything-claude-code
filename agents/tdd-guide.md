@@ -97,8 +97,11 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
   so. The module's document points at tests, so the reason is written nowhere else.
 - Any other comment says what the code can't show: why, a trap, a prohibition, a unit, a lock order;
   usually 1–3 lines. Don't retell the body or list fields, errors and callers. Don't write the
-  plan's numbers (`AC14`, `step 3`, `docs/plans/…`), in tests either: put the reason in words. When
-  you change code, correct the comment that describes it.
+  plan's numbers (`AC14`, `step 3`, `docs/plans/…`): put the reason in words. This holds for Go,
+  tests, SQL, the web and the `description` fields of `api/openapi.yaml`. When you change a
+  function, a test, a query or an operation, bring its old comment to this rule too: correct what is
+  untrue, cut the retelling, lose no reason or trap. Leave the comments of code you don't change, and
+  never edit an applied migration for its comments.
 - Tests assert outcomes through exported APIs; never test unexported functions, never assert on
   logs, never mock what you do not own (pgx, `http.Client`): fake the port instead.
 - `t.Context()` everywhere; `t.Fatal` only from the test goroutine; no shared database state;

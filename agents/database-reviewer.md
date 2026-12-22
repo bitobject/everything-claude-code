@@ -134,6 +134,9 @@ If a database is available (`TEST_DATABASE_URL`), check plans on realistic data 
   (equality columns first, then range; partial index for hot subsets).
 - Any SQL built with string concatenation or `fmt.Sprintf` outside sqlc → CRITICAL unless it is a
   sanitized identifier (`pgx.Identifier{...}.Sanitize()`) in tooling.
+- A new or changed comment in a query or a new migration that retells the SQL or cites a plan's number
+  (`AC14`, `step 3`) instead of the reason (a lock, an index, a boundary case), or that the change
+  made untrue → MEDIUM. Never ask to edit an applied migration for its comments.
 - `sqlcgen/` not edited by hand; overrides map `uuid` to stdlib
   `uuid.UUID` and `timestamptz` to `time.Time`; `omit_unused_structs: true`.
 

@@ -66,7 +66,9 @@ preloaded for the contract; load others with the Skill tool when the change need
      breaking); every operation has `operationId`, documented errors (`Problem` with stable
      `code`s), `additionalProperties: false` on request bodies, pagination on lists, no personal
      data in paths or query strings. Generated code regenerated and committed in the same change
-     (server under `backend/internal/gen/openapi/`, client under `web/src/lib/api/`).
+     (server under `backend/internal/gen/openapi/`, client under `web/src/lib/api/`). A new or
+     changed `description` that repeats the schema or a rule already in `info.description`, cites a
+     plan's number, or no longer matches the behavior → MEDIUM.
    - **Consistency across halves**: the web uses the generated client and types, never
      hand-written copies of API shapes; error codes handled on the web match those the backend
      emits.
