@@ -452,6 +452,9 @@ user input (expected failures) and `parse` where failure means misconfiguration 
 Name by domain, not by type (`features/leads/`, not `components/forms/`). UI copy is Russian; identifiers, comments
 and commit messages are English.
 
+A comment says what the code can't show: why, a trap, a browser or library quirk, a unit; usually 1–3 lines. No
+retelling of the JSX or types beside it, no numbers from plans (`AC14`, `step 3`): write the reason in words.
+
 ## Immutability
 
 - Never mutate props, state, cached data or API objects. Return new values: `{ ...lead, status: 'accepted' }`,

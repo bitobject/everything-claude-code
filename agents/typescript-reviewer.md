@@ -185,6 +185,8 @@ For a full SEO audit, recommend running the `seo-specialist` agent (you can't st
 - Route strings outside `lib/routes.ts`; components over ~200 lines doing several jobs.
 - Logic only testable through Next: data loading mixed into the view instead of an async container passing props to
   a synchronous view; problem mapping or form flow inside the action instead of a pure function.
+- A new or changed comment that retells the code or cites a plan's number (`AC14`, `step 3`) instead of the reason, or
+  that the change made untrue; a shortened one that lost a reason or a trap.
 
 ## Do not flag
 

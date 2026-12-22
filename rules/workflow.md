@@ -70,6 +70,14 @@ Loaded every session; keep it short. Plugin commands are namespaced `/ecc:<name>
 - **A principle of every module is a check, not text.** It explains the violation, keeps a closed
   list of exceptions with their reasons and has a probe it must catch. A new exception, a looser rule
   or a removed probe is the user's decision, and the plan's review lists every such change.
+- **A comment says what the code can't show**: why it is so, a trap, a prohibition, a unit, a lock
+  order, a boundary case. Usually 1–3 lines; no retelling of the code beside it, no lists of its
+  fields, errors or callers: everyone who opens the file pays for the text, and a stale retelling
+  misleads. A rule shared by several places stands once (the package comment, the contract's
+  `info.description`). A decision is a link to its ADR; numbers from plans (`AC14`, `step 3`,
+  `docs/plans/…`) are not written, because each plan has its own: the reason goes in words. Changed
+  code takes its comment along. Old comments are shortened where the code changes anyway or when the
+  user asks, and no reason or trap is lost.
 - **Tests first** (`/ecc:tdd`); a bug fix starts with a failing test that reproduces it. Existing
   test expectations change only when the requirement changes.
 - **Done** = `/ecc:verify` (`ecc-verify full`) green once per plan, after its last step, over the

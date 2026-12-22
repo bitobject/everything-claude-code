@@ -52,6 +52,10 @@ hook denies it.
 - `components/schemas` for everything reused; nouns (`Lead`, `CreateLeadRequest`), each with a
   `description` (vacuum `component-description`, every component); properties camelCase (vacuum
   `camel-case-properties`).
+- A `description` says what the schema and the codes beside it don't: the meaning, when a code is
+  returned if its name doesn't tell, what the client should do. It doesn't repeat `required`, `enum`
+  or bounds and cites no numbers from plans. A rule common to many operations stands once, in
+  `info.description`.
 - Request bodies: `additionalProperties: false`, explicit `required`, bounds on every string
   (`maxLength`, `pattern`, `enum`, `const` or `format`: vacuum checks it) and number
   (`minimum`/`maximum`), `maxItems` on arrays. The validator enforces them before your code runs.

@@ -47,6 +47,29 @@ Working code: `${CLAUDE_PLUGIN_ROOT}/skills/go-clean-architecture/reference/back
 - Interfaces: role nouns (`LeadRepository`, `Clock`); one-method interfaces may use `-er` (`Notifier`).
 - Short names for short scopes (`i`, `r`, `ctx`), descriptive names for package-level identifiers.
 
+## Comments
+
+- Write what the reader can't get from the code: the reason, a trap, a prohibition (personal data), a
+  unit, the lock order and who holds the lock, a boundary case, where the fake store differs from
+  PostgreSQL. Usually 1–3 lines.
+- Leave out what stands beside it: the steps of the body, the fields of a struct, the list of errors
+  or callers. Such a list goes stale first and then misleads.
+- An exported name has a doc comment that begins with the name; one line is enough when the
+  signature says the rest.
+- A port's comment is its contract, and the caller doesn't see the adapter: say which error means
+  what, what is locked, what an empty result means. What all ports of a package share stands once, in
+  the package comment.
+- An ADR may be linked. Numbers from plans (`AC14`, `step 3`) may not: write the reason in words.
+
+```go
+// Bad: retells the body.
+// Handle loads the lead, checks its status, assigns the lawyer and saves the lead.
+
+// Good: says what the body doesn't.
+// Handle locks the lawyer before the lead, as every use case that needs both does: the other
+// order can deadlock.
+```
+
 ## Errors
 
 ```go

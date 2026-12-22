@@ -129,6 +129,10 @@ When the project disagrees with the plugin, the project wins; say so in the repo
   without a comment above it that begins with its name and says which rule and why, or with one that
   only repeats the name. The module's `CLAUDE.md` names the test and nothing more, so the reason would
   be written nowhere.
+- A new or changed comment that retells the code beside it or cites a plan's number (`AC14`,
+  `step 3`) instead of the reason; a shortened comment that lost a reason, a trap or a prohibition
+  (compare with the old text in the diff). A comment that the change made untrue is HIGH when it
+  misleads about errors, locks or access.
 - Pre-1.22 idioms where a modern form exists (see the table in `golang-patterns`):
   `google/uuid` instead of stdlib `uuid`, `errors.As` with a temp var instead of `errors.AsType`,
   manual `wg.Add/Done`, `for i := 0; i < n; i++`, `context.Background()` in tests.

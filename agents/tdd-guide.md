@@ -95,6 +95,10 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
 - One behavior per test; the name says the behavior (`TestCloseNewLeadIsConflict`). A test that holds
   a rule of the module gets a comment above it that begins with its name: which rule, and why it is
   so. The module's document points at tests, so the reason is written nowhere else.
+- Any other comment says what the code can't show: why, a trap, a prohibition, a unit, a lock order;
+  usually 1–3 lines. Don't retell the body or list fields, errors and callers. Don't write the
+  plan's numbers (`AC14`, `step 3`, `docs/plans/…`), in tests either: put the reason in words. When
+  you change code, correct the comment that describes it.
 - Tests assert outcomes through exported APIs; never test unexported functions, never assert on
   logs, never mock what you do not own (pgx, `http.Client`): fake the port instead.
 - `t.Context()` everywhere; `t.Fatal` only from the test goroutine; no shared database state;

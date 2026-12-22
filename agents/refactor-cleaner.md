@@ -48,6 +48,10 @@ always on; TODOs referring to finished work.
    the card says the module can do what you are removing, it isn't dead code: ask.
 4. Generated code: remove the operation from `api/openapi.yaml` or the query from
    `queries/*.sql`, then regenerate.
+5. Shortening comments, only when asked: the code stays the same token for token. Remove what the
+   code beside shows and the numbers of plans; keep reasons, traps, prohibitions, lock order,
+   boundary cases and ADR links. Every fact you remove has a home you can name (the code, the package
+   comment, a test). Check each comment against the code: an old one may be wrong.
 
 ## Report
 
