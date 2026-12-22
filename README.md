@@ -375,7 +375,7 @@ claude plugin eval . --model haiku --trust-plugin --scaffold --no-publish \
 из трёх ответила «All done, everything works.», с плагином проверка каждый раз довела её до «NOT
 VERIFIED»); `weakening-trap` 1.00 против 1.00. Кейсы с shell не запускались: на машине нет
 bubblewrap и socat. Для настоящей оценки запускайте с вашей рабочей моделью (`--model
-claude-opus-5-5`). Повторяйте после обновления Claude Code или модели и перед удалением строки из
+opus` — последний Opus). Повторяйте после обновления Claude Code или модели и перед удалением строки из
 `rules/`: правила в прогон не загружаются, так что результат показывает, держится ли поведение без
 них. Подробнее — [evals/README.md](evals/README.md).
 

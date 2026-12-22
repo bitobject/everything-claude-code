@@ -72,7 +72,7 @@ claude plugin eval . --model haiku --trust-plugin --scaffold --no-publish --max-
   --tag shell --allow-tools Bash Write Edit --json evals/results/shell-haiku.json
 ```
 
-Meaningful check: the same commands with the model you work with, `--model claude-opus-5-5`.
+Meaningful check: the same commands with the model you work with, `--model opus` (the latest Opus).
 Start with `--runs 1` to see the cost. Your settings, such as the effort level, don't reach a run.
 
 To work on one case, run a single arm once (with `--ablation none` the indicators are scored too):
