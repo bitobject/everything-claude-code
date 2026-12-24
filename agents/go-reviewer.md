@@ -129,6 +129,10 @@ When the project disagrees with the plugin, the project wins; say so in the repo
   without a comment above it that begins with its name and says which rule and why, or with one that
   only repeats the name. The module's `CLAUDE.md` names the test and nothing more, so the reason would
   be written nowhere.
+- A new test that repeats a rule another test already holds: one that walks every operation of the
+  contract (access, a malformed path parameter, a request from another site), or the same fact at
+  another layer. Name the test that holds it; if the new one would catch anything that one misses, it
+  is not a repeat. The store contract suite, run on the fake and on PostgreSQL, is not one either.
 - A new or changed comment that retells the code beside it or cites a plan's number (`AC14`,
   `step 3`) instead of the reason; a shortened comment that lost a reason, a trap or a prohibition
   (compare with the old text in the diff). A comment that the change made untrue is HIGH when it

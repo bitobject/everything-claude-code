@@ -27,6 +27,12 @@ drives these tests is in the `tdd-workflow` skill.
 - Mark helpers with `t.Helper()` so failures point at the caller.
 - One behavior per test or per table row; name it after the behavior
   (`TestCreateLeadKeyReusedWithAnotherBody`).
+- **No repeated tests.** Before writing one, look for the test that already holds the rule: in the
+  module, in `internal/api` and in `cmd/api` (`grep -rnE '^func Test'`). A rule that is the same for
+  every operation (who may call it, a malformed path parameter, a request from another site) gets one
+  test that walks the contract, so a new operation is held without a new test. Each fact is held at
+  one layer: a layer above tests its own translation, not the rule again. The store contract suite,
+  run on the fake and on PostgreSQL, is not a repeat. In doubt, keep the test.
 - A test that holds a rule of the module (a limit, an exception, who may do what) has a comment above
   it that begins with its name and says which rule and why it is so, in words a person who doesn't
   read Go understands (`// TestCreateLeadLimitPerPhone: the fourth lead from one phone within 24 hours
@@ -245,12 +251,13 @@ Cover, per operation:
 - each error the use case can return → its status and problem code (`TestErrorsBecomeProblems`;
   an internal error shows no internal text);
 - invalid requests → 400 `request.invalid` with `errors[]` of `{pointer|parameter, code}`, and
-  **never the submitted values** (`TestInvalidRequestsNeverEchoInput` searches the body for them);
-- secured operations without the session cookie → 401 (`TestSecuredOperationsNeedTheSessionCookie`).
+  **never the submitted values** (`TestInvalidRequestsNeverEchoInput` searches the body for them).
 
 Requests that never reach a handler (unknown path 404, wrong method 405 with `Allow`, too large
 413, wrong media type 415, malformed JSON) are tested once for the whole API in
-`internal/api/api_test.go`.
+`internal/api/api_test.go`. A secured operation without the session cookie → 401 is also one test
+over the operations of the contract, not one per module or operation; the reference has a single
+module with secured operations, so its `TestSecuredOperationsNeedTheSessionCookie` sits there.
 
 ## Workers and jobs
 
