@@ -37,6 +37,9 @@ compares the current tree with the last full pass. If code changed since then, C
 up to twice in a row, to verify or to write a line that starts with `NOT VERIFIED:` and the reason;
 then the turn ends and only the status line shows the state. The same applies to a subagent's
 report.
+After a FAIL a rerun of the same mode on the same code keeps the steps that passed (marked
+`(earlier)` in the table, for 12 hours) and runs the rest, so a flaky step costs only itself and
+what follows it; `--fresh` runs everything.
 The status line (`bin/ecc-statusline`) shows the same state to the user. Only `ecc-verify` writes
 the ledger.
 

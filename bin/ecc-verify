@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ecc-verify [quick|full|pre-pr|status] : the project's quality gate for the current change, with a
+# ecc-verify [quick|full|pre-pr|status] [--fresh] : the project's quality gate for the current change, with a
 # fixed report, recorded in the ledger (<git dir>/ecc/) that the Stop gate and the status line read.
 #   quick   while iterating: go build, go vet and short tests of the changed Go packages; web
 #           typecheck and tests, for the halves that differ from HEAD. Never counts as verified.
@@ -14,6 +14,9 @@
 #           or pre-pr pass ran on this tree (documents aside), with that run's log and report; else
 #           NOT VERIFIED: <reason> (exit 1): no such run yet, the paths changed since the last pass,
 #           or the last run on this tree failed, was partial or was quick.
+# After a FAIL the next run of the same mode keeps the steps that passed, up to 12 hours, and runs the
+# rest: only on the same code (documents aside), with the same tools and TEST_DATABASE_URL set or
+# unset as before. The report marks a kept step "(earlier)". full|pre-pr --fresh runs everything.
 # Results: PASS (exit 0); FAIL (exit 1: a check failed, or nothing ran for a half that exists);
 # PARTIAL (exit 3): the Go tests ran without TEST_DATABASE_URL although database code changed since
 # the last full pass (SQL, migrations, adapters, workers, wiring, or a package whose tests use pgtest
@@ -23,13 +26,19 @@
 # Long runs: call it with a long Bash timeout (make check runs the race tests) or in the background.
 set -uo pipefail
 
-usage() { sed -n '2,22s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
-mode=${1:-full}
-case "$mode" in
-quick | full | pre-pr | status) ;;
--h | --help) usage; exit 0 ;;
-*) usage >&2; exit 2 ;;
-esac
+usage() { sed -n '2,25s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+mode="" fresh=false
+for arg; do
+	case "$arg" in
+	quick | full | pre-pr | status) [[ -z "$mode" ]] || { usage >&2; exit 2; }; mode=$arg ;;
+	--fresh) fresh=true ;;
+	"") ;;
+	-h | --help) usage; exit 0 ;;
+	*) usage >&2; exit 2 ;;
+	esac
+done
+mode=${mode:-full}
+if $fresh && [[ "$mode" != full && "$mode" != pre-pr ]]; then usage >&2; exit 2; fi
 
 self=$(readlink -f -- "${BASH_SOURCE[0]}")
 plugin=$(cd -- "$(dirname -- "$self")/.." && pwd)
@@ -170,6 +179,52 @@ if ! $db_code; then
 	done < <(grep -E '\.go$' <<<"$changed_since_base" | xargs -r -n1 dirname 2>/dev/null | sort -u)
 fi
 
+# --- the steps an earlier, failed run passed ------------------------------------------------------
+# steps.tsv, written only by a run that failed: when the step passed, mode, TEST_DATABASE_URL set or
+# unset (its value may hold a password), the tools' fingerprint, the tree at the start of the run in
+# which it passed, half, name, command.
+steps_file="$sd/steps.tsv"
+db_url="unset"
+[[ -n "${TEST_DATABASE_URL:-}" ]] && db_url="set"
+# tools_print : a hash of what a step's result depends on outside the tree. GOMEMLIMIT, GOMAXPROCS and
+# NODE_OPTIONS are left out on purpose: a retry with less memory is what resuming is for.
+tools_print() {
+	{
+		(cd -- "${backend:-$root}" && go env GOVERSION GOFLAGS GOOS GOARCH CGO_ENABLED GOEXPERIMENT)
+		node --version
+		command -v pnpm
+		for v in TEST_FLAGS LINT_FLAGS MAKEFLAGS API_BASE CI NODE_ENV; do printf '%s=%s\n' "$v" "${!v-(unset)}"; done
+		# make ci compares the contract with this commit, and a fetch moves it
+		[[ "$mode" == pre-pr ]] && git -C "$root" rev-parse -q --verify "${API_BASE:-origin/main}"
+	} 2>/dev/null | git -C "$root" hash-object --stdin
+}
+declare -a earlier=() passed=()
+tools=""
+if [[ "$mode" != quick ]]; then
+	tools=$(tools_print)
+	$fresh && rm -f -- "$steps_file"
+	same_tree="" other_tree=""
+	if [[ -n "$tools" && -f "$steps_file" ]]; then
+		while IFS=$'\t' read -r p_at p_mode p_db p_tools p_tree p_step; do
+			[[ "$p_at" =~ ^[0-9]+$ && "$p_mode" == "$mode" && "$p_db" == "$db_url" && "$p_tools" == "$tools" ]] || continue
+			((started - p_at >= 0 && started - p_at < 12 * 3600)) || continue
+			if [[ "$p_tree" != "$same_tree" ]]; then
+				[[ "$p_tree" != "$other_tree" ]] || continue
+				if ecc_same_code "$root" "$p_tree" "$before"; then same_tree=$p_tree; else other_tree=$p_tree; continue; fi
+			fi
+			earlier+=("$p_at"$'\t'"$p_tree"$'\t'"$p_step")
+		done <"$steps_file"
+	fi
+fi
+# earlier_pass <half, name, command> : the time and the tree of the step's pass in an earlier run.
+earlier_pass() {
+	local row
+	for row in ${earlier[@]+"${earlier[@]}"}; do
+		[[ "${row#*$'\t'*$'\t'}" == "$1" ]] && printf '%s\n' "${row%$'\t'"$1"}" && return 0
+	done
+	return 1
+}
+
 # --- running steps -----------------------------------------------------------------------------
 declare -a rows_backend=() rows_web=() rows_hygiene=() failures=() warnings=()
 failed=false
@@ -184,30 +239,49 @@ fail_row() {
 	case "$1" in backend) rows_backend+=("$2 ✗") ;; web) rows_web+=("$2 ✗") ;; *) rows_hygiene+=("$2 ✗") ;; esac
 }
 
-# step <half> <name> <dir> <command...> : run one check unless an earlier one failed.
-ran_steps=""
+# step <half> <name> <dir> <command...> : run one check unless an earlier one failed, or keep its pass
+# from the failed run before this one. A kept step counts in ran and ran_steps: its result is part of
+# this report.
+ran_steps="" failed_step="" first_kept=""
+tests_now=false tests_kept=false
 step() {
-	local half=$1 name=$2 d=$3 out rc t0 cell
+	local half=$1 name=$2 d=$3 out rc t0 took cell key prior is_test=false
 	shift 3
+	key="$half"$'\t'"$name"$'\t'"$(tr '\t\n' '  ' <<<"$*")"
+	case "$half:$name" in backend:test | backend:test-* | backend:check | "backend:make ci") is_test=true ;; esac
 	if $failed; then
 		cell="$name –"
+	elif prior=$(earlier_pass "$key"); then
+		ran=$((ran + 1))
+		ran_steps+=" $half:$name"
+		$is_test && tests_kept=true
+		passed+=("$prior"$'\t'"$key")
+		prior=${prior%%$'\t'*}
+		[[ -z "$first_kept" ]] || ((prior < first_kept)) && first_kept=$prior
+		cell="$name ✓ (earlier)"
+		printf '\n### %s %s: kept, passed at %s\n' "$half" "$name" "$(when "$prior")" >>"$log"
+		printf 'kept %s %s (passed at %s, not run again)\n' "$half" "$name" "$(when "$prior")"
 	else
 		t0=$SECONDS
 		ran=$((ran + 1))
 		ran_steps+=" $half:$name"
+		$is_test && tests_now=true
 		printf '\n### %s %s (in %s): %s\n' "$half" "$name" "$d" "$*" >>"$log"
 		out=$(cd -- "$d" && "$@" 2>&1)
 		rc=$?
-		printf '%s\n### exit %s\n' "$out" "$rc" >>"$log"
+		took=$((SECONDS - t0))
+		printf '%s\n### exit %s (%ss)\n' "$out" "$rc" "$took" >>"$log"
 		if ((rc == 0)); then
 			cell="$name ✓"
-			printf 'ok   %s %s (%ss)\n' "$half" "$name" "$((SECONDS - t0))"
+			passed+=("$(date +%s)"$'\t'"$before"$'\t'"$key")
+			printf 'ok   %s %s (%ss)\n' "$half" "$name" "$took"
 		else
 			cell="$name ✗"
 			failed=true
+			failed_step=$key
 			summary+="${summary:+, }$name"
 			failures+=("$half $name ($*), exit $rc, last lines:"$'\n'"$(tail -n 40 <<<"$out" | sed 's/^/    /')")
-			printf 'FAIL %s %s (%ss)\n' "$half" "$name" "$((SECONDS - t0))"
+			printf 'FAIL %s %s (%ss)\n' "$half" "$name" "$took"
 		fi
 	fi
 	case "$half" in
@@ -360,13 +434,31 @@ elif [[ "$mode" != quick ]] && $go_tests_ran && $db_code && [[ -z "${TEST_DATABA
 elif [[ "$mode" == quick ]]; then
 	summary=quick
 fi
+# Only a failure is resumed, and only when the code stayed the same during the run: otherwise nobody
+# knows which code a step saw. A pass or a partial run leaves nothing, so the next one runs everything.
+if [[ "$mode" != quick ]]; then
+	kept_rows=""
+	if [[ "$result" == fail && -n "$tools" ]] && ecc_same_code "$root" "$before" "$after"; then
+		for row in ${passed[@]+"${passed[@]}"}; do
+			IFS=$'\t' read -r p_at p_tree p_step <<<"$row"
+			[[ "$p_step" == "$failed_step" ]] && continue # listed twice, and the second run failed
+			kept_rows+="$p_at"$'\t'"$mode"$'\t'"$db_url"$'\t'"$tools"$'\t'"$p_tree"$'\t'"$p_step"$'\n'
+		done
+	fi
+	rm -f -- "$steps_file"
+	if [[ -n "$kept_rows" ]] && tmp=$(mktemp "$sd/.steps.XXXXXX"); then
+		printf '%s' "$kept_rows" >"$tmp" && mv -f -- "$tmp" "$steps_file"
+	fi
+fi
 [[ -n "$after" ]] || after=$before
 
 # The report table, printed below and appended to the log, where `ecc-verify status` reads it.
 report_table() {
 	if $run_make || $run_go; then
 		printf 'backend  %s\n' "$(printf '%s  ' ${rows_backend[@]+"${rows_backend[@]}"})"
-		$go_tests_ran && printf '         Go tests: %s\n' "$testmode"
+		if $go_tests_ran; then
+			printf '         Go tests: %s%s\n' "$testmode" "$($tests_kept && ! $tests_now && echo ' (the earlier run)')"
+		fi
 	elif [[ -n "$backend$mkdir" ]]; then
 		printf 'backend  not run (quick: the change doesn'"'"'t touch it)\n'
 	fi
@@ -376,6 +468,7 @@ report_table() {
 		printf 'web      not run (quick: the change doesn'"'"'t touch it)\n'
 	fi
 	((${#rows_hygiene[@]})) && printf 'hygiene  %s\n' "$(printf '%s  ' "${rows_hygiene[@]}")"
+	[[ -n "$first_kept" ]] && printf '(earlier): not run again; passed on the same code in a run that then failed, since %s. ecc-verify %s --fresh runs everything.\n' "$(when "$first_kept")" "$mode"
 	return 0
 }
 table=$(report_table)

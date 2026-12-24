@@ -1,6 +1,6 @@
 ---
 description: Run the full quality gate for the change (make check - pinned tools, generate-check, tidy, fmt, vet, golangci-lint, go-arch-lint and its policy probes, contract lint, migration checks, race tests, govulncheck, go fix; web typecheck, lint, tests, build) and report PASS/FAIL with real output.
-argument-hint: "[quick | full | pre-pr | status]"
+argument-hint: "[quick | full | pre-pr | status] [--fresh]"
 ---
 
 Run the gate with the plugin's script, in mode $ARGUMENTS (if empty: `full`):
@@ -18,6 +18,10 @@ ${CLAUDE_PLUGIN_ROOT}/bin/ecc-verify full     # or: quick | pre-pr | status
 - `status` runs no check and writes nothing to the ledger: `VERIFIED` (exit 0) when the last
   `full` or `pre-pr` pass ran on this tree, otherwise `NOT VERIFIED: <reason>` (exit 1).
   `/ecc:code-review` and its reviewers read it instead of running the gate.
+- After a FAIL, run the same command again: on the same code (documents aside), with the same tools
+  and `TEST_DATABASE_URL` set or unset as before, it keeps the steps that passed in the last 12
+  hours and runs the failed one and the rest. The table marks a kept step `lint ✓ (earlier)`: quote
+  it that way. `full --fresh` (or `pre-pr --fresh`) runs everything; after a PASS a rerun does too.
 - `make check` runs the race tests: give the Bash call a long timeout (600000 ms), or run it in the
   background and wait for it.
 - The script prints the report table, the Go test mode (with PostgreSQL or `-short`) and the last

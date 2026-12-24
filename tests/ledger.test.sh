@@ -253,6 +253,129 @@ out=$(sv bogus); rc=$?
 [[ $rc == 2 ]] && grep -qE '^ecc-verify \[[a-z|-]*\|status\]' <<<"$out" && grep -qE '^ +status ' <<<"$out"
 check "verify: unknown mode → usage names status" $? "$rc $out"
 
+# --- ecc-verify: a rerun after a failure keeps the steps that passed --------------------------------
+# A repository of its own. Every target and web script notes its call outside the tree, so a test sees
+# what really ran; go, node and pnpm are shims whose versions the test sets.
+P="$TMP/resume" CALLS="$TMP/calls" SHIM="$TMP/shim"
+mkdir -p "$P/backend/internal/x" "$P/docs" "$SHIM"
+cp "$R/backend/go.mod" "$P/backend/go.mod"
+printf 'package x\n\nfunc F() int { return 1 }\n' >"$P/backend/internal/x/x.go"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "go ${FAKE_GO:-1.27.0}"\n' >"$SHIM/go"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\ncase "$1" in -v | --version) echo "v${FAKE_NODE:-24.0.0}" ;; *) echo check ;; esac\n' >"$SHIM/node"
+printf '#!/bin/sh\necho web >>"%s"\n[ ! -f "%s/fail-web" ]\n' "$CALLS" "$TMP" >"$SHIM/pnpm"
+chmod +x "$SHIM"/*
+cat >"$P/Makefile" <<EOF
+.PHONY: check ci fmt lint test vuln
+fmt lint test vuln:
+	@echo \$@ >>$CALLS
+	@if [ -n "\$\$TOUCH" ]; then echo x >backend/internal/x/touched.go; fi
+	@if [ -f $TMP/fail-\$@ ]; then echo "\$@ broke"; exit 1; fi
+check: fmt lint test vuln
+# without a database: -short
+ci: check
+EOF
+git -C "$P" init -q && git -C "$P" add -A && git -C "$P" -c user.email=t@t -c user.name=t commit -q -m base
+PSD="$P/.git/ecc"
+pv() { : >"$CALLS" && (cd "$P" && PATH="$SHIM:$PATH" "$ROOT/bin/ecc-verify" "$@" 2>&1); }
+calls() { paste -sd' ' "$CALLS"; }
+fails() { # fails <step> <args...> : a run in which that step fails
+	touch "$TMP/fail-$1"
+	pv "${@:2}" >/dev/null
+	rm -f -- "${TMP:?}/fail-$1"
+}
+last_log() { printf '%s/logs/%s-%s.log' "$PSD" "$(sed -n 's/^last_at=//p' "$PSD/state")" "$(sed -n 's/^last_mode=//p' "$PSD/state")"; }
+
+fails test full
+out=$(pv full); rc=$?
+[[ $rc == 0 && "$(calls)" == "test vuln" ]] && grep -q 'fmt ✓ (earlier)  lint ✓ (earlier)  test ✓  vuln ✓ ' <<<"$out"
+check "resume: after a failure the passed steps are kept, the failed one and the rest run" $? "$(calls); $out"
+grep -qE '^kept backend lint \(passed at [0-9]{4}-[0-9-]+T[0-9:]+[^ ]*, not run again\)$' <<<"$out" && ! grep -q '^ok   backend lint' <<<"$out"
+check "resume: a kept step is printed with the time it passed, not as run" $? "$out"
+[[ "$(grep -cE '^### exit 0 \([0-9]+s\)$' "$(last_log)")" == 2 ]] && grep -q '^### backend lint: kept, passed at ' "$(last_log)"
+check "verify: the log has each step's duration, and says which steps were kept" $? "$(cat "$(last_log)")"
+out=$(cd "$P" && "$ROOT/bin/ecc-verify" status); rc=$?
+[[ $rc == 0 ]] && grep -q 'lint ✓ (earlier)' <<<"$out"; check "resume: status shows which steps were kept" $? "$out"
+out=$(pv full)
+[[ "$(calls)" == "fmt lint test vuln" ]] && ! grep -q 'earlier' <<<"$out"; check "resume: after a PASS a rerun runs everything" $? "$(calls)"
+
+fails vuln full; fails vuln full
+[[ "$(calls)" == vuln ]]; check "resume: a step that failed runs again, also after a second failure" $? "$(calls)"
+printf '# n\n' >"$P/docs/n.md"
+pv full >/dev/null; [[ "$(calls)" == vuln ]]; check "resume: a change of documents only keeps the passed steps" $? "$(calls)"
+fails vuln full
+printf 'package x\n' >"$P/backend/internal/x/y.go"
+fails fmt full; [[ "$(calls)" == fmt ]]; c=$?
+rm -f -- "$P/backend/internal/x/y.go"
+pv full >/dev/null; [[ $c == 0 && "$(calls)" == "fmt lint test vuln" ]]
+check "resume: a code change → everything runs; the old records are dropped, also when the old code comes back" $? "$c $(calls)"
+
+fails vuln full
+TEST_DATABASE_URL='postgres://u:hunter2pw@localhost/x' fails vuln full; c=$(calls)
+[[ "$c" == "fmt lint test vuln" ]] && ! grep -rq hunter2pw "$PSD"
+check "resume: steps passed without TEST_DATABASE_URL don't count with it; its value is never stored" $? "$c"
+pv full >/dev/null; [[ "$(calls)" == "fmt lint test vuln" ]]; check "resume: nor the other way round" $? "$(calls)"
+for v in LINT_FLAGS=--fast TEST_FLAGS=-short FAKE_GO=1.27.1 FAKE_NODE=24.1.0; do
+	fails vuln full
+	(export "${v?}" && pv full >/dev/null); [[ "$(calls)" == "fmt lint test vuln" ]]
+	check "resume: another ${v%%=*} → everything runs" $? "$(calls)"
+done
+fails vuln full
+GOMEMLIMIT=600MiB pv full >/dev/null; [[ "$(calls)" == vuln ]]; check "resume: a retry with less memory (GOMEMLIMIT) keeps the passed steps" $? "$(calls)"
+
+age() { # age <seconds> : make the records that much older
+	awk -F'\t' -v OFS='\t' -v s="$1" '{ $1 -= s } 1' "$PSD/steps.tsv" >"$TMP/steps" && cp -- "$TMP/steps" "$PSD/steps.tsv"
+}
+fails vuln full; age 39600 # 11 hours
+fails vuln full; [[ "$(calls)" == vuln ]]; check "resume: a step passed 11 hours ago is kept" $? "$(calls)"
+age 7200 # 13 hours since it ran: being kept in between doesn't make it younger
+pv full >/dev/null; [[ "$(calls)" == "fmt lint test vuln" ]]; check "resume: a step passed over 12 hours ago runs again" $? "$(calls)"
+
+fails vuln full; fails lint full --fresh
+[[ "$(calls)" == "fmt lint" ]]; check "resume: --fresh runs everything" $? "$(calls)"
+pv full >/dev/null; [[ "$(calls)" == "lint test vuln" ]]; check "resume: --fresh forgets the older records; its own failure can be resumed" $? "$(calls)"
+for a in 'full --bogus' 'full quick' 'status --fresh' 'quick --fresh'; do
+	# shellcheck disable=SC2086
+	out=$(pv $a); rc=$?
+	[[ $rc == 2 && -z "$(calls)" ]] && grep -q -- '--fresh' <<<"$out"; check "verify: $a → usage, exit 2" $? "$rc $out"
+done
+fails vuln full; pv pre-pr >/dev/null
+[[ "$(calls)" == "fmt lint test vuln" ]]; check "resume: pre-pr doesn't take the steps of full" $? "$(calls)"
+
+TOUCH=1 fails vuln full
+rm -f -- "$P/backend/internal/x/touched.go"
+pv full >/dev/null; [[ "$(calls)" == "fmt lint test vuln" ]]; check "resume: a failed run during which the tree changed leaves nothing to keep" $? "$(calls)"
+
+mkdir -p "$P/backend/internal/x/repository" && printf 'package repository\n' >"$P/backend/internal/x/repository/r.go"
+fails vuln full
+out=$(pv full); rc=$?
+[[ $rc == 3 && "$(calls)" == vuln ]] && grep -q 'PARTIAL: -short' <<<"$out" && grep -q 'Go tests: -short.*(the earlier run)' <<<"$out"
+check "resume: kept -short tests with database code changed are still PARTIAL" $? "$rc $(calls) $out"
+pv full >/dev/null; [[ "$(calls)" == "fmt lint test vuln" ]]; check "resume: PARTIAL is not a failure: the next run runs everything" $? "$(calls)"
+rm -rf -- "${P:?}/backend/internal/x/repository"
+
+# Everything passed but the hygiene check: a dump over 10 MiB is outside the fingerprint, so removing it
+# leaves the same tree and nothing is left to run.
+printf '\t@echo own >>%s\n' "$CALLS" >"$TMP/recipe" && sed -i "/^check:/r $TMP/recipe" "$P/Makefile"
+mkdir -p "$P/web" && printf '{"scripts":{"check":"x"}}\n' >"$P/web/package.json"
+fails web full; [[ "$(calls)" == "fmt lint test vuln own web" ]]; c=$?
+truncate -s 11M "$P/big.dump"
+out=$(pv full); rc=$?
+[[ $c == 0 && $rc == 1 && "$(calls)" == web ]] && grep -q 'backend  check ✓ (earlier)' <<<"$out" && grep -q 'files ✗' <<<"$out"
+check "resume: make check as one step is kept when web/ failed" $? "$c $rc $(calls) $out"
+rm -f -- "$P/big.dump"
+out=$(pv full); rc=$?
+[[ $rc == 0 && -z "$(calls)" ]] && grep -q 'backend  check ✓ (earlier)' <<<"$out" && grep -q 'web      check ✓ (earlier)' <<<"$out" &&
+	grep -q 'files ✓' <<<"$out" && grep -q 'Go tests: ' <<<"$out"
+check "resume: every step kept and hygiene clean → PASS, not \"nothing ran\"" $? "$rc $(calls) $out"
+
+# A target listed twice that passed and then failed: its pass doesn't count.
+rm -rf -- "${P:?}/web"
+printf 'fmt:\n\t@! grep -q fmt %s && echo fmt >>%s\nlint:\n\t@echo lint >>%s\ncheck: fmt lint fmt\n' "$CALLS" "$CALLS" "$CALLS" >"$P/Makefile"
+pv full >/dev/null; c=$(calls); pv full >/dev/null
+[[ "$c" == "fmt lint" && "$(calls)" == fmt ]]; check "resume: a target listed twice that failed the second time runs again" $? "$c; $(calls)"
+
 # --- the Stop gate (AC16) ------------------------------------------------------------------------
 rm -rf "$R/backend/internal/x/repository" && git -C "$R" checkout -q -- . && rm -rf "$SD"
 gate "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\",\"session_id\":\"s1\",\"cwd\":\"$R\"}" >/dev/null

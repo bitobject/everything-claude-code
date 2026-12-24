@@ -158,6 +158,13 @@
 дереве, иначе `NOT VERIFIED: <причина>`. Фоновый `status` блок при остановке идущей проверкой не
 считает.
 
+После FAIL следующий запуск того же режима не начинает с нуля: шаги, которые уже прошли, он
+оставляет, а упавший и все после него запускает. Условия: код тот же (документы не в счёт), те же
+версии Go и Node и те же `TEST_FLAGS` и `LINT_FLAGS`, `TEST_DATABASE_URL` так же задан или не задан,
+со времени прохода шага меньше 12 часов. В отчёте такой шаг помечен `lint ✓ (earlier)`. После PASS и
+PARTIAL, а также если код менялся во время прогона, оставлять нечего. Всё с начала —
+`ecc-verify full --fresh`. Длительность каждого шага — в логе прогона, `.git/ecc/logs/`.
+
 Строка статуса показывает состояние журнала: `ecc ✓ 14:03`, `ecc ✗ lint 14:03`, `ecc ◐ quick`,
 `ecc ● не проверено`, `ecc ○`. Плагин не может подключить её сам. `/ecc:setup-project` предлагает
 добавить её в `.claude/settings.local.json`, или вручную:
@@ -420,7 +427,7 @@ cd <репозиторий проекта> && claude plugin install ecc@ecc-loca
 - Тесты хуков: `bash tests/hooks.test.sh` (маркер, форматирование, отладочный вывод, `doctor.sh`,
   `suggest-compact.sh`), `bash tests/guards.test.sh` (защита в PreToolUse: правки, команды, модели
   агентов, бюджет ведущей сессии, `.claude/review-routes.tsv` как конфигурация проверки),
-  `bash tests/ledger.test.sh` (отпечаток, `ecc-verify` и `ecc-verify status`, блок при
+  `bash tests/ledger.test.sh` (отпечаток, `ecc-verify` с повтором после падения и `ecc-verify status`, блок при
   остановке, субагенты, строка статуса) и `bash tests/context-hint.test.sh`.
 - Скрипты `ecc-plan` (с `ecc-plan review`), `ecc-review-route`, `ecc-checkpoint`, `ecc-go-triage`:
   `bash tests/scripts.test.sh`.
