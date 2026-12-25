@@ -51,7 +51,8 @@ preloaded). Load with the Skill tool when the step needs them: `ecc:golang-testi
    wiring. A new operation's contract and handler land together (the generated interface needs
    the handler).
 8. **Finish.** `go test -race` over the packages you changed and those that use them, with
-   `TEST_DATABASE_URL` set when storage, workers or wiring changed (and the web tests if touched).
+   `TEST_DATABASE_URL` set when storage, workers or wiring changed. In `web/`: the tests that import what you changed,
+   `pnpm exec vitest related --run <changed files>` ("Which tests to run" in `tdd-workflow`).
    What else runs is in the project's `.claude/rules/workflow.md`. By default the full gate runs once
    per plan, after its last step, and the lead runs it: a step ends with its red and green runs, and
    the report and the commit message have a line that starts with `NOT VERIFIED:` (or

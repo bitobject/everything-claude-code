@@ -22,7 +22,8 @@ API clients) is in `nextjs-patterns`; SEO in `seo`. Versions come from `${CLAUDE
 pnpm typecheck        # next typegen && tsc --noEmit
 pnpm lint             # eslint . (`next lint` no longer exists; `next build` does not lint)
 pnpm format           # prettier --check .
-pnpm test             # vitest run
+pnpm test             # vitest run: the whole suite, for the gate
+pnpm exec vitest related --run <changed files>   # while working: only the tests that import them
 pnpm knip             # unused files, exports and dependencies
 pnpm e2e              # playwright test (see the e2e-runner agent)
 pnpm check            # all of the above except e2e, then pnpm build: the web's definition of done

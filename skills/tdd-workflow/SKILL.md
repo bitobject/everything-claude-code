@@ -177,6 +177,13 @@ test first from the user's (or the contract's) point of view, as on the Go side.
 | SEO output (metadata, canonical, JSON-LD, sitemap) | Vitest on the functions; Playwright on the raw HTML | requests (no browser) under the YandexBot and Googlebot user agents: main content inside `<main>`, no `<template id="B:`/`<div hidden id="S:` placeholders (`e2e/seo.spec.ts`) |
 | Journeys (submit a lead, each cabinet with its role's session), accessibility | Playwright 1.65 + axe (`wcag22aa`) | real Go backend; `e2e-runner` agent (`/ecc:e2e`); lead forms also with JavaScript disabled |
 
+**Which tests to run.** Red and green: the one test file, `pnpm exec vitest run <file>`. At the end of a step,
+once: `pnpm exec vitest related --run <changed files>`, code and tests alike, paths from `web/`. It follows the
+imports and runs only the tests that reach those files, so don't run a whole feature folder "to be safe". A file
+that everything imports (a button, the API client) reaches most of the suite: then run its own tests and those of
+the features you changed, and leave the rest to the gate. Imports are all it sees: for CSS, a file read from disk
+or a config, name the tests yourself, and check that the run did execute tests.
+
 ```ts
 // web/vitest.config.mts
 import react from '@vitejs/plugin-react'
