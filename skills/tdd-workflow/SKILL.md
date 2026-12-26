@@ -12,6 +12,23 @@ down by tests, not a coverage number.
 Test patterns per layer: `golang-testing` skill. Database specifics: `postgres-patterns`.
 Architecture and layer order: `go-clean-architecture`. Browser journeys: `e2e-runner` agent.
 
+## Before the first test: what already holds it
+
+Decided while designing, not after writing. For each rule the change needs:
+
+1. **Find what holds it now**: a type, a shared part, a lint rule, a database constraint, a test that
+   walks every operation or page. Held already → no new test; the plan names the holder.
+2. **Else make the wrong thing impossible** where a mechanism can: a type that can't express it, one
+   shared part that is the only way, a constraint, access decided in one place and denied by default.
+3. **Close the way round** with a check that has a probe: a deliberate breach it must refuse.
+4. **Test the mechanism once**, on different texts, fields and answers.
+5. A place of use tests only what it decides itself: its texts and addresses, what it passes on, the
+   body it sends, what it reads again. It doesn't walk the mechanism's cases again.
+
+A repeat is deleted only after 3 and 4 are in place, and the change names what holds the rule of each
+deleted test now. In doubt, keep the test. The third copy of the same handling written by hand is a
+missing shared part, not a reason for a third set of tests.
+
 ## The loop
 
 Before the loop, the words: when the change alters what a module can do, its card in the module's

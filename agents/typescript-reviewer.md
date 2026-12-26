@@ -185,6 +185,10 @@ For a full SEO audit, recommend running the `seo-specialist` agent (you can't st
 - Route strings outside `lib/routes.ts`; components over ~200 lines doing several jobs.
 - Logic only testable through Next: data loading mixed into the view instead of an async container passing props to
   a synchronous view; problem mapping or form flow inside the action instead of a pure function.
+- A new test of a page or a feature that repeats what a shared part, a walk over the pages or a lint rule already holds
+  (a second press, a failed request, the focus after it, the way back, who may open the page). Name the holder; if the
+  new test would catch anything the holder misses, it is not a repeat.
+- The third copy of the same handling of a request, a list or a form written by hand: name the shared part it needs.
 - A new or changed comment that retells the code or cites a plan's number (`AC14`, `step 3`) instead of the reason, or
   that the change made untrue; a shortened one that lost a reason or a trap.
 

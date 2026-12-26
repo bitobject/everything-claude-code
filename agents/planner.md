@@ -76,7 +76,10 @@ The level of detail expected in criteria and steps (an example, not the format):
   before the next starts. The contract is designed first (in the criteria), but a new operation
   merges in the same step as its handler: every module's handler together implements the
   generated server interface, so an operation without a handler breaks the build.
-- Every behavior change has a test named in the plan, at the layer that owns the behavior.
+- Every behavior change has a test named in the plan, at the layer that owns the behavior. First look for
+  what already holds the criterion (`tdd-workflow`, "Before the first test") and name that instead: a
+  shared part, a lint rule, a database constraint, a test that walks every operation or page. A rule
+  needed in several places gets its mechanism and one test first; the steps that use it test their own.
 - A step that changes what a module can do names the card it changes (`go-clean-architecture`, "The
   module's document") on lines of its own under the step:
   `Card: «<capability> (<who>)» — <new, or what changes>`. Write the text the user will read in the
